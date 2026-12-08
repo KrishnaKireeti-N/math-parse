@@ -1,7 +1,6 @@
 pub mod builder;
 pub mod error;
+pub mod tokenizer;
 
-pub use error::*;
 pub use builder::*;
-
-mod tokenizer;
+pub use tokenizer::*;

@@ -1,6 +1,6 @@
-use crate::exb::{error::*, tokenizer::*};
+use crate::exb::{error::*, tokenizer::Token, tokenizer::TokenKind};
 
-use std::fmt;
+use std::{fmt, iter::Peekable};
 
 /*
  * Lexical Analysis := Regular Grammar (regex)
@@ -12,68 +12,101 @@ use std::fmt;
  *    and have extensibility on types
  */
 
-type UnOperator<T> = fn(T) -> T;
-type BinOperator<T> = fn(T, T) -> T;
+// TODO: variables (idk how T_T)
+// TODO: less type constraint on Operators, so have Operators<T>
+//       but this is debatable because currently there is a lot of fn 
+//       pointer indirection which will just eat performance
+
+type UnOperator<T> = Option<fn(T) -> T>;
+type BinOperator<T> = Option<fn(T, T) -> T>;
+
+pub type Number = f64;
 
 /* Basic binary arithmetic operators */
-pub const ADD: BinOperator<Number> = |x, y| x + y;
-pub const SUB: BinOperator<Number> = |x, y| x - y;
-pub const MUL: BinOperator<Number> = |x, y| x * y;
-pub const DIV: BinOperator<Number> = |x, y| x / y;
-pub const MOD: BinOperator<Number> = |x, y| x % y;
-fn _match_binop(k: &TokenKind) -> Option<BinOperator<Number>> {
-    return match k {
-        TokenKind::Plus => Some(ADD),
-        TokenKind::Minus => Some(SUB),
-        TokenKind::Mul => Some(MUL),
-        TokenKind::Div => Some(DIV),
-        TokenKind::Modulo => Some(MOD),
-        _ => None,
-    };
+pub const ADD: BinOperator<Number> = Some(|x, y| x + y);
+pub const SUB: BinOperator<Number> = Some(|x, y| x - y);
+pub const MUL: BinOperator<Number> = Some(|x, y| x * y);
+pub const DIV: BinOperator<Number> = Some(|x, y| x / y);
+pub const MOD: BinOperator<Number> = Some(|x, y| x % y);
+pub const BITOR: BinOperator<Number> = Some(|x, y| (x as i64 | y as i64) as Number);
+pub const BITAND: BinOperator<Number> = Some(|x, y| (x as i64 & y as i64) as Number);
+pub const XOR: BinOperator<Number> = Some(|x, y| (x as i64 ^ y as i64) as Number);
+
+/* Basic binary arithmetic operators */
+pub const NEG: UnOperator<Number> = Some(|x| -x);
+pub const NOT: UnOperator<Number> = Some(|x| !(x as i64) as Number);
+
+pub struct Operators {
+    // binary
+    add: BinOperator<Number>,
+    sub: BinOperator<Number>,
+    mul: BinOperator<Number>,
+    div: BinOperator<Number>,
+    bitor: BinOperator<Number>,
+    bitand: BinOperator<Number>,
+    bitxor: BinOperator<Number>,
+    percent_mod: BinOperator<Number>,
+
+    // unary
+    negate: UnOperator<Number>,
+    not: UnOperator<Number>,
 }
+impl Default for Operators {
+    fn default() -> Self {
+        return Operators {
+            add: ADD,
+            sub: SUB,
+            mul: MUL,
+            div: DIV,
+            bitor: BITOR,
+            bitand: BITAND,
+            bitxor: XOR,
+            percent_mod: MOD,
 
-/* Basic binary arithmetic operators */
-pub const NEG: UnOperator<Number> = |x| -x;
-pub const ABS: UnOperator<Number> = |x| x.abs();
-fn _match_unop(k: &TokenKind) -> Option<UnOperator<Number>> {
-    return match k {
-        TokenKind::Minus => Some(NEG),
-        _ => None,
-    };
+            negate: NEG,
+            not: NOT,
+        };
+    }
+}
+impl Operators {
+    #[inline]
+    fn _match_binop(&self, k: &TokenKind) -> BinOperator<Number> {
+        match k {
+            TokenKind::Plus => self.add,
+            TokenKind::Minus => self.sub,
+            TokenKind::Mul => self.mul,
+            TokenKind::Div => self.div,
+            TokenKind::Modulo => self.percent_mod,
+            TokenKind::Pipe => self.bitor,
+            TokenKind::Bitand => self.bitand,
+            TokenKind::Bitxor => self.bitxor,
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn _match_unop(&self, k: &TokenKind) -> UnOperator<Number> {
+        match k {
+            TokenKind::Minus => self.negate,
+            TokenKind::Not => self.not,
+            _ => None,
+        }
+    }
 }
 
 pub trait Expr: fmt::Debug + fmt::Display {
-    fn solve(&self) -> Result<Number, Error>;
-}
-
-#[derive(Debug)]
-pub struct StartExpr {
-    start: Box<dyn Expr>,
-}
-
-impl Expr for StartExpr {
-    fn solve(&self) -> Result<Number, Error> {
-        self.start.solve()
-    }
-}
-
-impl fmt::Display for StartExpr {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", "S")
-    }
+    fn solve(&self, ops: &Operators) -> Result<Number, Error>;
 }
 
 #[derive(Debug)]
 pub struct LiteralExpr {
     tok: Token,
 }
-
 impl Expr for LiteralExpr {
-    fn solve(&self) -> Result<Number, Error> {
+    fn solve(&self, _: &Operators) -> Result<Number, Error> {
         return Ok(self.tok.literal.parse::<Number>().unwrap());
     }
 }
-
 impl fmt::Display for LiteralExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.tok.literal)
@@ -85,22 +118,20 @@ pub struct UnExpr {
     tok: Token,
     operand: Box<dyn Expr>,
 }
-
 impl Expr for UnExpr {
-    fn solve(&self) -> Result<Number, Error> {
+    fn solve(&self, ops: &Operators) -> Result<Number, Error> {
         let tok = &self.tok;
-        let op = if let Some(op) = _match_unop(&tok.kind) {
+        let op = if let Some(op) = ops._match_unop(&tok.kind) {
             op
         } else {
-            return Err(Error::InvalidSyntax);
+            return Err(Error::UnsupportedOperator(tok.clone()));
         };
 
-        let val = self.operand.solve()?;
+        let val = self.operand.solve(ops)?;
 
         return Ok(op(val));
     }
 }
-
 impl fmt::Display for UnExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({})", self.tok.literal, self.operand)
@@ -113,85 +144,70 @@ pub struct BinExpr {
     left: Box<dyn Expr>,
     right: Box<dyn Expr>,
 }
-
 impl Expr for BinExpr {
-    fn solve(&self) -> Result<Number, Error> {
+    fn solve(&self, ops: &Operators) -> Result<Number, Error> {
         let tok = &self.tok;
-        let op = if let Some(op) = _match_binop(&tok.kind) {
+        let op = if let Some(op) = ops._match_binop(&tok.kind) {
             op
         } else {
-            return Err(Error::InvalidSyntax);
+            return Err(Error::UnsupportedOperator(tok.clone()));
         };
 
-        let lval = self.left.solve()?;
-        let rval = self.right.solve()?;
+        let lval = self.left.solve(ops)?;
+        let rval = self.right.solve(ops)?;
 
         return Ok(op(lval, rval));
     }
 }
-
 impl fmt::Display for BinExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({} {})", self.tok.literal, self.left, self.right)
     }
 }
 
-struct _ExpressionBuilder {
-    tokens: Tokens,
-    curr: usize,
+struct _Builder<It: Iterator<Item = Token>> {
+    tokens: Peekable<It>,
+    err: Error,
 }
-
-impl _ExpressionBuilder {
-    fn peek(&self) -> Option<&Token> {
-        if self.curr < self.tokens.len() {
-            Some(&self.tokens[self.curr])
-        } else {
-            None
-        }
+impl<It: Iterator<Item = Token>> _Builder<It> {
+    fn peek(&mut self) -> Option<&Token> {
+        self.tokens.peek()
     }
 
-    fn consume(&mut self) -> Option<Token> {
-        if self.curr < self.tokens.len() {
-            let ret = Some(std::mem::take(&mut self.tokens[self.curr]));
-            self.curr += 1;
-            return ret;
-        } else {
-            None
-        }
+    fn next(&mut self) -> Option<Token> {
+        self.tokens.next()
     }
 }
 
-pub fn build(inp: String) -> Result<Box<dyn Expr>, Error> {
-    let mut expb = _ExpressionBuilder {
-        tokens: tokenize(&inp)?,
-        curr: 0,
+pub fn build<It: Iterator<Item = Token>>(tokens: Peekable<It>) -> Result<Box<dyn Expr>, Error> {
+    let mut exb = _Builder::<It> {
+        tokens: tokens,
+        err: Error::Unknown,
     };
 
-    println!("{:?}", expb.tokens);
-
-    if let Some(expr) = _start(&mut expb) {
-        if matches!(expb.peek(), Some(_)) {
-            return Err(Error::InvalidSyntax);
+    if let Some(expr) = _start(&mut exb) {
+        if let Some(tok) = exb.next() {
+            return Err(Error::SyntaxExpFound(format!("operator (+, -, etc.)"), tok));
         }
         println!("{}", expr);
         Ok(expr)
     } else {
-        return Err(Error::InvalidSyntax);
+        Err(exb.err)
     }
 }
 
-fn _start(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
-    _term(expb)
+fn _start<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+    _bit(exb)
 }
 
-fn _term(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
-    dbg!("+term\n");
-    let mut ret = _factor(expb)?;
-    dbg!("-term-factor\n");
+fn _bit<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+    let mut ret = _term(exb)?;
 
-    while let Some(tok) = expb.peek() {
+    while let Some(tok) = exb.peek() {
         let (mtok, right) = match tok.kind {
-            TokenKind::Plus | TokenKind::Minus => (expb.consume().unwrap(), _factor(expb)?),
+            TokenKind::Pipe | TokenKind::Bitand | TokenKind::Bitxor => {
+                (exb.next().unwrap(), _term(exb)?)
+            }
             _ => {
                 return Some(ret);
             }
@@ -206,15 +222,33 @@ fn _term(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
     return Some(ret);
 }
 
-fn _factor(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
-    dbg!("+factor\n");
-    let mut ret = _unary(expb)?;
-    dbg!("-factor-unary\n");
+fn _term<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+    let mut ret = _factor(exb)?;
 
-    while let Some(tok) = expb.peek() {
+    while let Some(tok) = exb.peek() {
+        let (mtok, right) = match tok.kind {
+            TokenKind::Plus | TokenKind::Minus => (exb.next().unwrap(), _factor(exb)?),
+            _ => {
+                return Some(ret);
+            }
+        };
+        ret = Box::from(BinExpr {
+            tok: mtok,
+            left: ret,
+            right: right,
+        });
+    }
+
+    return Some(ret);
+}
+
+fn _factor<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+    let mut ret = _unary(exb)?;
+
+    while let Some(tok) = exb.peek() {
         let (mtok, right) = match tok.kind {
             TokenKind::Mul | TokenKind::Div | TokenKind::Modulo => {
-                (expb.consume().unwrap(), _unary(expb)?)
+                (exb.next().unwrap(), _unary(exb)?)
             }
             _ => {
                 return Some(ret);
@@ -230,14 +264,13 @@ fn _factor(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
     return Some(ret);
 }
 
-fn _unary(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
-    dbg!("+unary\n");
-    if let Some(tok) = expb.peek() {
+fn _unary<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+    if let Some(tok) = exb.peek() {
         let (mtok, operand) = match tok.kind {
-            TokenKind::Minus => (expb.consume().unwrap(), _unary(expb)?),
+            TokenKind::Minus | TokenKind::Not => (exb.next().unwrap(), _unary(exb)?),
             _ => {
-                dbg!("-unary-literal\n");
-                return _literal(expb);
+                let ret = _literal(exb);
+                return ret;
             }
         };
         return Some(Box::from(UnExpr {
@@ -245,32 +278,31 @@ fn _unary(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
             operand: operand,
         }));
     } else {
+        exb.err = Error::SyntaxExpFound(format!("expression"), Token::default());
         return None;
     }
 }
 
-fn _literal(expb: &mut _ExpressionBuilder) -> Option<Box<dyn Expr>> {
-    dbg!("+literal\n");
-    if let Some(tok) = expb.consume() {
-        dbg!(&tok);
-        println!("{:?}", expb.tokens);
+fn _literal<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+    if let Some(tok) = exb.next() {
         match tok.kind {
-            TokenKind::Number => {
-                dbg!("-literal\n");
-                Some(Box::from(LiteralExpr { tok: tok }))
-            }
+            TokenKind::Literal => Some(Box::from(LiteralExpr { tok: tok })),
             TokenKind::LeftParan => {
-                let expr = _start(expb)?;
-                let tok = expb.consume().unwrap_or_default();
+                let expr = _start(exb)?;
+                let tok = exb.next().unwrap_or_default();
                 if matches!(tok.kind, TokenKind::RightParan) {
                     Some(expr)
                 } else {
                     None
                 }
             }
-            _ => None,
+            _ => {
+                exb.err = Error::SyntaxExpFound(format!("literal"), tok);
+                None
+            }
         }
     } else {
+        exb.err = Error::SyntaxExpFound(format!("expression"), Token::default());
         None
     }
 }

@@ -1,37 +1,49 @@
-use std::io;
+use std::io::{self, Write};
 
 mod exb;
 
 fn main() {
-    let res: Result<(), exb::Error> = loop {
+    loop {
+        print!(">>> ");
+        io::stdout().flush().expect("Failed to flush to stdout");
         let mut inp = String::new();
-
         if let Err(_) = io::stdin().read_line(&mut inp) {
             // IO error
-            break Err(exb::Error::BadInput);
-        } else if inp.len() == 0 {
-            // Ctrl+D
-            break Ok(());
+            eprintln!("BAD INPUT");
+            break ();
+        }
+        let inp = inp.trim();
+
+        if inp.len() == 0 || inp == "q" || inp == "exit" {
+            // Ctrl+D / quit
+            break ();
         }
 
-        let expr = match exb::build(inp) {
-            Ok(expr) => expr,
+        let tokens = match exb::tokenize(&inp) {
+            Ok(tokens) => tokens,
             Err(err) => {
-                break Err(err);
+                eprintln!("{}", err.string(&inp));
+                continue;
             }
         };
 
-        let soln = match expr.solve() {
+        let expr = match exb::build(tokens.into_iter().peekable()) {
+            Ok(expr) => expr,
+            Err(err) => {
+                eprintln!("{}", err.string(&inp));
+                continue;
+            }
+        };
+
+        let ops = exb::Operators::default();
+        let soln = match expr.solve(&ops) {
             Ok(val) => val,
             Err(err) => {
-                break Err(err);
+                eprintln!("{}", err.string(&inp));
+                continue;
             }
         };
 
         println!("{soln}");
-    };
-
-    if let Err(err) = res {
-        eprintln!("--{:?}", err);
     }
 }

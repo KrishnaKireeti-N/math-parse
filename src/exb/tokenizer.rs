@@ -2,38 +2,37 @@ use crate::exb::error::*;
 
 // TODO: implement a Tokenizer and split responsibilites
 
-pub type Number = f64;
-
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub enum TokenKind {
     #[default]
     Invalid,
+    Literal,
     LeftParan,
     RightParan,
-    Number,
     Plus,
     Minus,
     Mul,
     Div,
+    Pipe,
+    Bitand,
+    Bitxor,
+    Not,
     Modulo,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Token {
-    coord: usize, // start of the token (inp is single line)
+    pub(crate) coord: usize, // start of the token (inp is single line)
 
     pub kind: TokenKind,
     pub literal: String,
 }
 
-pub type Tokens = Vec<Token>;
-
-pub fn tokenize(inp: &str) -> Result<Tokens, Error> {
-    let mut tokens = Tokens::new();
-    tokens.reserve(inp.len());
+pub fn tokenize(inp: &str) -> Result<Vec<Token>, Error> {
+    let mut tokens = Vec::<Token>::with_capacity(inp.len());
+    let mut errors = Vec::<String>::with_capacity(2);
 
     let mut chars = inp.char_indices().peekable();
-    let mut err_occured = false;
 
     while let Some((curr, c)) = chars.next() {
         if c.is_whitespace() {
@@ -60,13 +59,18 @@ pub fn tokenize(inp: &str) -> Result<Tokens, Error> {
             }
 
             if literal == "." || has_decimal > 1 {
-                err_occured = true;
+                let etok = Token {
+                    coord: curr,
+                    kind: TokenKind::Invalid,
+                    literal: String::from(literal),
+                };
+                errors.push(_format_err(etok, inp, "invalid number format"));
                 continue;
             }
 
             tokens.push(Token {
                 coord: start,
-                kind: TokenKind::Number,
+                kind: TokenKind::Literal,
                 literal: literal,
             });
 
@@ -81,23 +85,38 @@ pub fn tokenize(inp: &str) -> Result<Tokens, Error> {
             '/' => TokenKind::Div,
             '(' => TokenKind::LeftParan,
             ')' => TokenKind::RightParan,
+            '|' => TokenKind::Pipe,
+            '&' => TokenKind::Bitand,
+            '^' => TokenKind::Bitxor,
+            '!' => TokenKind::Not,
             '%' => TokenKind::Modulo,
             _ => {
-                err_occured = true;
-                TokenKind::Number
+                let etok = Token {
+                    coord: curr,
+                    kind: TokenKind::Invalid,
+                    literal: String::from(c),
+                };
+                errors.push(_format_err(etok, inp, "Unknown symbol found"));
+                TokenKind::Literal
             }
         };
 
         tokens.push(Token {
             coord: curr,
-            kind,
+            kind: kind,
             literal: String::from(c),
         });
     }
 
-    if err_occured {
-        Err(Error::InvalidSyntax)
-    } else {
+    if errors.is_empty() {
         Ok(tokens)
+    } else {
+        Err(Error::Syntax(errors))
     }
+}
+
+fn _format_err(tok: Token, inp: &str, message: &str) -> String {
+    let pointer = format!("{}{}", " ".repeat(tok.coord), "^".repeat(tok.literal.len()));
+
+    format!("syntax error: {}\n  | {}\n  | {}", message, inp, pointer)
 }
