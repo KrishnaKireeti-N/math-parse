@@ -1,3 +1,5 @@
+use std::{iter::Peekable, str::CharIndices};
+
 use crate::exb::error::*;
 
 // TODO: implement a Tokenizer and split responsibilites
@@ -18,6 +20,8 @@ pub enum TokenKind {
     Bitxor,
     Not,
     Modulo,
+    Identifier,
+    Comma,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -29,30 +33,104 @@ pub struct Token {
 }
 
 pub fn tokenize(inp: &str) -> Result<Vec<Token>, Error> {
-    let mut tokens = Vec::<Token>::with_capacity(inp.len());
-    let mut errors = Vec::<String>::with_capacity(2);
+    let mut tokens = Vec::with_capacity(inp.chars().count());
+    let mut errors = Vec::with_capacity(2);
+    let mut tkz = Tokenizer {
+        chars: inp.char_indices().peekable(),
+        curr: 0,
+    };
 
-    let mut chars = inp.char_indices().peekable();
-
-    while let Some((curr, c)) = chars.next() {
+    while let Some(c) = tkz.next() {
         if c.is_whitespace() {
             continue;
         }
 
-        // Number / Decimal
+        match tkz._match_literal(c) {
+            Ok(Some(tok)) => {
+                tokens.push(tok);
+                continue;
+            }
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+            Ok(None) => {}
+        }
+
+        match tkz._match_operator(c) {
+            Ok(Some(tok)) => {
+                tokens.push(tok);
+                continue;
+            }
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+            Ok(None) => {}
+        }
+
+        match tkz._match_identifier(c) {
+            Ok(Some(tok)) => {
+                tokens.push(tok);
+                continue;
+            }
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+            Ok(None) => {}
+        }
+
+        let etok = Token {
+            coord: tkz.curr,
+            kind: TokenKind::Invalid,
+            literal: String::from(c),
+        };
+        errors.push(("Unknown token found", etok));
+    }
+
+    if errors.is_empty() {
+        Ok(tokens)
+    } else {
+        Err(Error::Syntax(errors))
+    }
+}
+
+pub struct Tokenizer<'a> {
+    chars: Peekable<CharIndices<'a>>,
+    curr: usize,
+}
+impl<'a> Tokenizer<'a> {
+    fn peek(&mut self) -> Option<&char> {
+        if let Some((_, ret)) = self.chars.peek() {
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    fn next(&mut self) -> Option<char> {
+        if let Some((curr, ret)) = self.chars.next() {
+            self.curr = curr;
+            Some(ret)
+        } else {
+            None
+        }
+    }
+
+    fn _match_literal(&mut self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
         if c.is_ascii_digit() || c == '.' {
-            let start = curr;
             let mut literal = String::from(c);
             let mut has_decimal = 0;
 
-            while let Some(&(_, c)) = chars.peek() {
+            while let Some(&c) = self.peek() {
                 if c.is_ascii_digit() {
                     literal.push(c);
-                    chars.next();
+                    self.next();
                 } else if c == '.' {
                     has_decimal += 1;
                     literal.push(c);
-                    chars.next();
+                    self.next();
                 } else {
                     break;
                 }
@@ -60,24 +138,24 @@ pub fn tokenize(inp: &str) -> Result<Vec<Token>, Error> {
 
             if literal == "." || has_decimal > 1 {
                 let etok = Token {
-                    coord: curr,
+                    coord: self.curr,
                     kind: TokenKind::Invalid,
                     literal: String::from(literal),
                 };
-                errors.push(_format_err(etok, inp, "invalid number format"));
-                continue;
+                Err(("invalid number format", etok))
+            } else {
+                Ok(Some(Token {
+                    coord: self.curr,
+                    kind: TokenKind::Literal,
+                    literal: literal,
+                }))
             }
-
-            tokens.push(Token {
-                coord: start,
-                kind: TokenKind::Literal,
-                literal: literal,
-            });
-
-            continue;
+        } else {
+            Ok(None)
         }
+    }
 
-        // Operators
+    fn _match_operator(&self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
         let kind = match c {
             '+' => TokenKind::Plus,
             '-' => TokenKind::Minus,
@@ -90,33 +168,37 @@ pub fn tokenize(inp: &str) -> Result<Vec<Token>, Error> {
             '^' => TokenKind::Bitxor,
             '!' => TokenKind::Not,
             '%' => TokenKind::Modulo,
-            _ => {
-                let etok = Token {
-                    coord: curr,
-                    kind: TokenKind::Invalid,
-                    literal: String::from(c),
-                };
-                errors.push(_format_err(etok, inp, "Unknown symbol found"));
-                TokenKind::Literal
-            }
+            ',' => TokenKind::Comma,
+            _ => return Ok(None),
         };
 
-        tokens.push(Token {
-            coord: curr,
+        Ok(Some(Token {
+            coord: self.curr,
             kind: kind,
             literal: String::from(c),
-        });
+        }))
     }
 
-    if errors.is_empty() {
-        Ok(tokens)
-    } else {
-        Err(Error::Syntax(errors))
+    fn _match_identifier(&mut self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
+        if c.is_alphabetic() {
+            let curr = self.curr;
+            let mut literal = String::with_capacity(3);
+            literal.push(c);
+            while let Some(&c) = self.peek() {
+                if c.is_alphabetic() {
+                    literal.push(c);
+                    self.next();
+                } else {
+                    break;
+                }
+            }
+            Ok(Some(Token {
+                coord: curr,
+                kind: TokenKind::Identifier,
+                literal: literal,
+            }))
+        } else {
+            Ok(None)
+        }
     }
-}
-
-fn _format_err(tok: Token, inp: &str, message: &str) -> String {
-    let pointer = format!("{}{}", " ".repeat(tok.coord), "^".repeat(tok.literal.len()));
-
-    format!("syntax error: {}\n  | {}\n  | {}", message, inp, pointer)
 }

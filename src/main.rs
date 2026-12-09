@@ -4,6 +4,7 @@ mod exb;
 
 fn main() {
     loop {
+        print!("\n");
         print!(">>> ");
         io::stdout().flush().expect("Failed to flush to stdout");
         let mut inp = String::new();
@@ -35,8 +36,9 @@ fn main() {
             }
         };
 
-        let ops = exb::Operators::default();
-        let soln = match expr.solve(&ops) {
+        let soln = match expr.solve(&exb::Solver {
+            ops: &exb::Operators::default(),
+        }) {
             Ok(val) => val,
             Err(err) => {
                 eprintln!("{}", err.string(&inp));

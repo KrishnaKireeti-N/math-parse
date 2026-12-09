@@ -14,11 +14,13 @@ use std::{fmt, iter::Peekable};
 
 // TODO: variables (idk how T_T)
 // TODO: less type constraint on Operators, so have Operators<T>
-//       but this is debatable because currently there is a lot of fn 
+//       but this is debatable because currently there is a lot of fn
 //       pointer indirection which will just eat performance
+// TODO: More functions support and little more operators
 
 type UnOperator<T> = Option<fn(T) -> T>;
 type BinOperator<T> = Option<fn(T, T) -> T>;
+type Func1<T> = Option<fn(T) -> T>;
 
 pub type Number = f64;
 
@@ -36,6 +38,11 @@ pub const XOR: BinOperator<Number> = Some(|x, y| (x as i64 ^ y as i64) as Number
 pub const NEG: UnOperator<Number> = Some(|x| -x);
 pub const NOT: UnOperator<Number> = Some(|x| !(x as i64) as Number);
 
+/* Functions */
+pub const SIN: Func1<Number> = Some(|x| x.sin());
+pub const COS: Func1<Number> = Some(|x| x.cos());
+pub const TAN: Func1<Number> = Some(|x| x.tan());
+
 pub struct Operators {
     // binary
     add: BinOperator<Number>,
@@ -50,6 +57,11 @@ pub struct Operators {
     // unary
     negate: UnOperator<Number>,
     not: UnOperator<Number>,
+
+    // funcs
+    sin: Func1<Number>,
+    cos: Func1<Number>,
+    tan: Func1<Number>,
 }
 impl Default for Operators {
     fn default() -> Self {
@@ -65,6 +77,10 @@ impl Default for Operators {
 
             negate: NEG,
             not: NOT,
+
+            sin: SIN,
+            cos: COS,
+            tan: TAN,
         };
     }
 }
@@ -92,10 +108,26 @@ impl Operators {
             _ => None,
         }
     }
+
+    #[inline]
+    fn _match_func1(&self, tok: &Token) -> Func1<Number> {
+        match tok.literal.as_str() {
+            "sin" => self.sin,
+            "cos" => self.cos,
+            "tan" => self.tan,
+            _ => None,
+        }
+    }
+}
+
+pub struct Solver<'a> {
+    pub ops: &'a Operators,
+    // pub var: &'a HashMap<char, Number>,
+    // TODO:
 }
 
 pub trait Expr: fmt::Debug + fmt::Display {
-    fn solve(&self, ops: &Operators) -> Result<Number, Error>;
+    fn solve(&self, s: &Solver) -> Result<Number, Error>;
 }
 
 #[derive(Debug)]
@@ -103,11 +135,30 @@ pub struct LiteralExpr {
     tok: Token,
 }
 impl Expr for LiteralExpr {
-    fn solve(&self, _: &Operators) -> Result<Number, Error> {
-        return Ok(self.tok.literal.parse::<Number>().unwrap());
+    fn solve(&self, _: &Solver) -> Result<Number, Error> {
+        Ok(self.tok.literal.parse::<Number>().unwrap())
     }
 }
 impl fmt::Display for LiteralExpr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.tok.literal)
+    }
+}
+
+#[derive(Debug)]
+pub struct ConstExpr {
+    tok: Token,
+}
+impl Expr for ConstExpr {
+    fn solve(&self, _: &Solver) -> Result<Number, Error> {
+        match self.tok.literal.as_str() {
+            "pi" => Ok(std::f64::consts::PI),
+            "e" => Ok(std::f64::consts::E),
+            _ => Err(Error::UnknownConstant(self.tok.clone())),
+        }
+    }
+}
+impl fmt::Display for ConstExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.tok.literal)
     }
@@ -119,17 +170,17 @@ pub struct UnExpr {
     operand: Box<dyn Expr>,
 }
 impl Expr for UnExpr {
-    fn solve(&self, ops: &Operators) -> Result<Number, Error> {
+    fn solve(&self, s: &Solver) -> Result<Number, Error> {
         let tok = &self.tok;
-        let op = if let Some(op) = ops._match_unop(&tok.kind) {
+        let op = if let Some(op) = s.ops._match_unop(&tok.kind) {
             op
         } else {
-            return Err(Error::UnsupportedOperator(tok.clone()));
+            return Err(Error::UnknownOperator(tok.clone()));
         };
 
-        let val = self.operand.solve(ops)?;
+        let val = self.operand.solve(s)?;
 
-        return Ok(op(val));
+        Ok(op(val))
     }
 }
 impl fmt::Display for UnExpr {
@@ -145,23 +196,57 @@ pub struct BinExpr {
     right: Box<dyn Expr>,
 }
 impl Expr for BinExpr {
-    fn solve(&self, ops: &Operators) -> Result<Number, Error> {
+    fn solve(&self, s: &Solver) -> Result<Number, Error> {
         let tok = &self.tok;
-        let op = if let Some(op) = ops._match_binop(&tok.kind) {
+        let op = if let Some(op) = s.ops._match_binop(&tok.kind) {
             op
         } else {
-            return Err(Error::UnsupportedOperator(tok.clone()));
+            return Err(Error::UnknownOperator(tok.clone()));
         };
 
-        let lval = self.left.solve(ops)?;
-        let rval = self.right.solve(ops)?;
+        let lval = self.left.solve(s)?;
+        let rval = self.right.solve(s)?;
 
-        return Ok(op(lval, rval));
+        Ok(op(lval, rval))
     }
 }
 impl fmt::Display for BinExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({} {})", self.tok.literal, self.left, self.right)
+    }
+}
+
+#[derive(Debug)]
+pub struct FnExpr {
+    tok: Token,
+    args: Vec<Box<dyn Expr>>,
+}
+impl Expr for FnExpr {
+    fn solve(&self, s: &Solver) -> Result<Number, Error> {
+        let tok = &self.tok;
+        let mut args = Vec::<Number>::with_capacity(self.args.len());
+        for arg in &self.args {
+            args.push(arg.solve(s)?);
+        }
+
+        if let Some(func1) = s.ops._match_func1(tok) {
+            if let [x] = args[..] {
+                Ok(func1(x))
+            } else {
+                Err(Error::Parameters(tok.clone()))
+            }
+        } else {
+            Err(Error::UnknownFunction(tok.clone()))
+        }
+    }
+}
+impl fmt::Display for FnExpr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let args = self
+            .args
+            .iter()
+            .fold("(".to_string(), |str, arg| format!("{}{}, ", str, arg));
+        write!(f, "{} {}\u{8}\u{8})", self.tok.literal, args)
     }
 }
 
@@ -187,7 +272,7 @@ pub fn build<It: Iterator<Item = Token>>(tokens: Peekable<It>) -> Result<Box<dyn
 
     if let Some(expr) = _start(&mut exb) {
         if let Some(tok) = exb.next() {
-            return Err(Error::SyntaxExpFound(format!("operator (+, -, etc.)"), tok));
+            return Err(Error::SyntaxExpFound("operator (+, -, etc.)", tok));
         }
         println!("{}", expr);
         Ok(expr)
@@ -269,7 +354,7 @@ fn _unary<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn 
         let (mtok, operand) = match tok.kind {
             TokenKind::Minus | TokenKind::Not => (exb.next().unwrap(), _unary(exb)?),
             _ => {
-                let ret = _literal(exb);
+                let ret = _identifier(exb);
                 return ret;
             }
         };
@@ -278,7 +363,49 @@ fn _unary<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn 
             operand: operand,
         }));
     } else {
-        exb.err = Error::SyntaxExpFound(format!("expression"), Token::default());
+        exb.err = Error::SyntaxExpFound("expression", Token::default());
+        return None;
+    }
+}
+
+fn _identifier<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+    if let Some(idftok) = exb.peek() {
+        if !matches!(idftok.kind, TokenKind::Identifier) {
+            return _literal(exb);
+        }
+
+        let mtok = exb.next().unwrap();
+        if let Some(tok) = exb.peek()
+            && matches!(tok.kind, TokenKind::LeftParan)
+        {
+            exb.next();
+            let mut args = Vec::<Box<dyn Expr>>::from([_start(exb)?]); // basically do-while
+            while let Some(tok) = exb.peek()
+                && matches!(tok.kind, TokenKind::Comma)
+            {
+                exb.next();
+                args.push(_start(exb)?);
+            }
+
+            if let Some(tok) = exb.next() {
+                if matches!(tok.kind, TokenKind::RightParan) {
+                    return Some(Box::from(FnExpr {
+                        tok: mtok,
+                        args: args,
+                    }));
+                } else {
+                    exb.err = Error::SyntaxExpFound(")", tok);
+                    return None;
+                }
+            } else {
+                exb.err = Error::SyntaxExpFound(")", Token::default());
+                return None;
+            }
+        } else {
+            return Some(Box::from(ConstExpr { tok: mtok }));
+        };
+    } else {
+        exb.err = Error::SyntaxExpFound("expression", Token::default());
         return None;
     }
 }
@@ -297,12 +424,12 @@ fn _literal<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dy
                 }
             }
             _ => {
-                exb.err = Error::SyntaxExpFound(format!("literal"), tok);
+                exb.err = Error::SyntaxExpFound("expression", tok);
                 None
             }
         }
     } else {
-        exb.err = Error::SyntaxExpFound(format!("expression"), Token::default());
+        exb.err = Error::SyntaxExpFound("expression", Token::default());
         None
     }
 }

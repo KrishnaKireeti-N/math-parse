@@ -2,18 +2,32 @@ use crate::exb::{TokenKind, tokenizer::Token};
 
 pub enum Error {
     Unknown,
-    Syntax(Vec<String>),
-    SyntaxExpFound(String, Token),
-    UnsupportedOperator(Token),
+    Syntax(Vec<(&'static str, Token)>), // thrown by tokenizer
+    SyntaxExpFound(&'static str, Token),
+    UnknownOperator(Token),
+    UnknownConstant(Token),
+    UnknownFunction(Token),
+    Parameters(Token),
 }
 impl Error {
     pub fn string(&self, inp: &str) -> String {
         match self {
             Error::Unknown => format!("Unknown error occured"),
-            Error::Syntax(errs) => errs.join("\n"), // thrown by tokenizer
+            Error::Syntax(errs) => {
+                //
+                let errs: Vec<String> = errs
+                    .iter()
+                    .map(|(err, tok)| {
+                        let pointer =
+                            format!("{}{}", " ".repeat(tok.coord), "^".repeat(tok.literal.len()));
+                        return format!("syntax error: {}\n  | {}\n  | {}", err, inp, pointer);
+                    })
+                    .collect();
+                errs.join("\n")
+            }
             Error::SyntaxExpFound(exp, found) => {
                 let (pointer, found) = if matches!(found.kind, TokenKind::Invalid) {
-                    (format!("{}{}", " ".repeat(inp.len() + 1), "^^^"), "Nothing")
+                    (format!("{}{}", " ".repeat(inp.len()), "^^^"), "Nothing")
                 } else {
                     (
                         format!(
@@ -29,9 +43,32 @@ impl Error {
                     exp, found, inp, pointer
                 )
             }
-            Error::UnsupportedOperator(op) => {
+            Error::UnknownOperator(op) => {
                 let pointer = format!("{}{}", " ".repeat(op.coord), "^".repeat(op.literal.len()));
-                format!("error: Unsupported Operator\n  | {}\n  | {}", inp, pointer)
+                format!("error: Unknown Operator\n  | {}\n  | {}", inp, pointer)
+            }
+            Error::UnknownConstant(c) => {
+                let pointer = format!("{}{}", " ".repeat(c.coord), "^".repeat(c.literal.len()));
+                format!("error: Unknown Constant\n  | {}\n  | {}", inp, pointer)
+            }
+            Error::UnknownFunction(func) => {
+                let pointer = format!(
+                    "{}{}",
+                    " ".repeat(func.coord),
+                    "^".repeat(func.literal.len())
+                );
+                format!("error: Unknown Function\n  | {}\n  | {}", inp, pointer)
+            }
+            Error::Parameters(func) => {
+                let pointer = format!(
+                    "{}{}",
+                    " ".repeat(func.coord),
+                    "^".repeat(func.literal.len())
+                );
+                format!(
+                    "error: Number of parameters given does not match the expected\n  | {}\n  | {}",
+                    inp, pointer
+                )
             }
         }
     }
