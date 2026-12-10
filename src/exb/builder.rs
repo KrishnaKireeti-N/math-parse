@@ -1,4 +1,4 @@
-use crate::exb::{error::*, tokenizer::Token, tokenizer::TokenKind};
+use crate::exb::{consts::*, error::*, tokenizer::Token, tokenizer::TokenKind};
 
 use std::{fmt, iter::Peekable};
 
@@ -16,118 +16,84 @@ use std::{fmt, iter::Peekable};
 // TODO: less type constraint on Operators, so have Operators<T>
 //       but this is debatable because currently there is a lot of fn
 //       pointer indirection which will just eat performance
-// TODO: More functions support and little more operators
 
-type UnOperator<T> = Option<fn(T) -> T>;
-type BinOperator<T> = Option<fn(T, T) -> T>;
-type Func1<T> = Option<fn(T) -> T>;
-
-pub type Number = f64;
-
-/* Basic binary arithmetic operators */
-pub const ADD: BinOperator<Number> = Some(|x, y| x + y);
-pub const SUB: BinOperator<Number> = Some(|x, y| x - y);
-pub const MUL: BinOperator<Number> = Some(|x, y| x * y);
-pub const DIV: BinOperator<Number> = Some(|x, y| x / y);
-pub const MOD: BinOperator<Number> = Some(|x, y| x % y);
-pub const BITOR: BinOperator<Number> = Some(|x, y| (x as i64 | y as i64) as Number);
-pub const BITAND: BinOperator<Number> = Some(|x, y| (x as i64 & y as i64) as Number);
-pub const XOR: BinOperator<Number> = Some(|x, y| (x as i64 ^ y as i64) as Number);
-
-/* Basic binary arithmetic operators */
-pub const NEG: UnOperator<Number> = Some(|x| -x);
-pub const NOT: UnOperator<Number> = Some(|x| !(x as i64) as Number);
-
-/* Functions */
-pub const SIN: Func1<Number> = Some(|x| x.sin());
-pub const COS: Func1<Number> = Some(|x| x.cos());
-pub const TAN: Func1<Number> = Some(|x| x.tan());
-
-pub struct Operators {
-    // binary
-    add: BinOperator<Number>,
-    sub: BinOperator<Number>,
-    mul: BinOperator<Number>,
-    div: BinOperator<Number>,
-    bitor: BinOperator<Number>,
-    bitand: BinOperator<Number>,
-    bitxor: BinOperator<Number>,
-    percent_mod: BinOperator<Number>,
-
-    // unary
-    negate: UnOperator<Number>,
-    not: UnOperator<Number>,
-
-    // funcs
-    sin: Func1<Number>,
-    cos: Func1<Number>,
-    tan: Func1<Number>,
+pub trait Solver: fmt::Debug {
+    // TODO: variables
+    fn match_binop(&self, k: &TokenKind) -> BinOperator<Number>;
+    fn match_unop(&self, k: &TokenKind) -> UnOperator<Number>;
+    fn match_constants(&self, tok: &Token) -> Constant<Number>;
+    fn match_func1(&self, tok: &Token) -> Func1<Number>;
+    fn match_func2(&self, tok: &Token) -> Func2<Number>;
 }
-impl Default for Operators {
+
+#[derive(Debug)]
+pub struct SimpleSolver {}
+impl Default for SimpleSolver {
     fn default() -> Self {
-        return Operators {
-            add: ADD,
-            sub: SUB,
-            mul: MUL,
-            div: DIV,
-            bitor: BITOR,
-            bitand: BITAND,
-            bitxor: XOR,
-            percent_mod: MOD,
-
-            negate: NEG,
-            not: NOT,
-
-            sin: SIN,
-            cos: COS,
-            tan: TAN,
-        };
+        return Self {};
     }
 }
-impl Operators {
+impl Solver for SimpleSolver {
     #[inline]
-    fn _match_binop(&self, k: &TokenKind) -> BinOperator<Number> {
+    fn match_binop(&self, k: &TokenKind) -> BinOperator<Number> {
         match k {
-            TokenKind::Plus => self.add,
-            TokenKind::Minus => self.sub,
-            TokenKind::Mul => self.mul,
-            TokenKind::Div => self.div,
-            TokenKind::Modulo => self.percent_mod,
-            TokenKind::Pipe => self.bitor,
-            TokenKind::Bitand => self.bitand,
-            TokenKind::Bitxor => self.bitxor,
+            TokenKind::Plus => ADD,
+            TokenKind::Minus => SUB,
+            TokenKind::Mul => MUL,
+            TokenKind::Div => DIV,
+            TokenKind::Modulo => MOD,
+            TokenKind::Pipe => BITOR,
+            TokenKind::Bitand => BITAND,
+            TokenKind::Bitxor => XOR,
             _ => None,
         }
     }
 
     #[inline]
-    fn _match_unop(&self, k: &TokenKind) -> UnOperator<Number> {
+    fn match_unop(&self, k: &TokenKind) -> UnOperator<Number> {
         match k {
-            TokenKind::Minus => self.negate,
-            TokenKind::Not => self.not,
+            TokenKind::Minus => NEG,
+            TokenKind::Not => NOT,
             _ => None,
         }
     }
 
     #[inline]
-    fn _match_func1(&self, tok: &Token) -> Func1<Number> {
+    fn match_constants(&self, tok: &Token) -> Constant<Number> {
         match tok.literal.as_str() {
-            "sin" => self.sin,
-            "cos" => self.cos,
-            "tan" => self.tan,
+            "pi" => Some(std::f64::consts::PI),
+            "e" => Some(std::f64::consts::E),
+            "inf" => Some(f64::INFINITY),
             _ => None,
         }
     }
-}
 
-pub struct Solver<'a> {
-    pub ops: &'a Operators,
-    // pub var: &'a HashMap<char, Number>,
-    // TODO:
+    #[inline]
+    fn match_func1(&self, tok: &Token) -> Func1<Number> {
+        match tok.literal.as_str() {
+            "sin" => SIN,
+            "cos" => COS,
+            "tan" => TAN,
+            "abs" => ABS,
+            "floor" => FLOOR,
+            "ceil" => CEIL,
+            "log2" => LOG2,
+            "log10" => LOG10,
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn match_func2(&self, tok: &Token) -> Func2<Number> {
+        match tok.literal.as_str() {
+            "log" => LOG,
+            _ => None,
+        }
+    }
 }
 
 pub trait Expr: fmt::Debug + fmt::Display {
-    fn solve(&self, s: &Solver) -> Result<Number, Error>;
+    fn solve(&self, s: &dyn Solver) -> Result<Number, Error>;
 }
 
 #[derive(Debug)]
@@ -135,7 +101,7 @@ pub struct LiteralExpr {
     tok: Token,
 }
 impl Expr for LiteralExpr {
-    fn solve(&self, _: &Solver) -> Result<Number, Error> {
+    fn solve(&self, _: &dyn Solver) -> Result<Number, Error> {
         Ok(self.tok.literal.parse::<Number>().unwrap())
     }
 }
@@ -150,11 +116,10 @@ pub struct ConstExpr {
     tok: Token,
 }
 impl Expr for ConstExpr {
-    fn solve(&self, _: &Solver) -> Result<Number, Error> {
-        match self.tok.literal.as_str() {
-            "pi" => Ok(std::f64::consts::PI),
-            "e" => Ok(std::f64::consts::E),
-            _ => Err(Error::UnknownConstant(self.tok.clone())),
+    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
+        match s.match_constants(&self.tok) {
+            Some(c) => Ok(c),
+            None => Err(Error::UnknownConstant(self.tok.clone())),
         }
     }
 }
@@ -170,12 +135,11 @@ pub struct UnExpr {
     operand: Box<dyn Expr>,
 }
 impl Expr for UnExpr {
-    fn solve(&self, s: &Solver) -> Result<Number, Error> {
+    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
         let tok = &self.tok;
-        let op = if let Some(op) = s.ops._match_unop(&tok.kind) {
-            op
-        } else {
-            return Err(Error::UnknownOperator(tok.clone()));
+        let op = match s.match_unop(&tok.kind) {
+            Some(op) => op,
+            None => return Err(Error::UnknownOperator(tok.clone())),
         };
 
         let val = self.operand.solve(s)?;
@@ -196,12 +160,11 @@ pub struct BinExpr {
     right: Box<dyn Expr>,
 }
 impl Expr for BinExpr {
-    fn solve(&self, s: &Solver) -> Result<Number, Error> {
+    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
         let tok = &self.tok;
-        let op = if let Some(op) = s.ops._match_binop(&tok.kind) {
-            op
-        } else {
-            return Err(Error::UnknownOperator(tok.clone()));
+        let op = match s.match_binop(&tok.kind) {
+            Some(op) => op,
+            None => return Err(Error::UnknownOperator(tok.clone())),
         };
 
         let lval = self.left.solve(s)?;
@@ -222,16 +185,22 @@ pub struct FnExpr {
     args: Vec<Box<dyn Expr>>,
 }
 impl Expr for FnExpr {
-    fn solve(&self, s: &Solver) -> Result<Number, Error> {
+    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
         let tok = &self.tok;
         let mut args = Vec::<Number>::with_capacity(self.args.len());
         for arg in &self.args {
             args.push(arg.solve(s)?);
         }
 
-        if let Some(func1) = s.ops._match_func1(tok) {
+        if let Some(func1) = s.match_func1(tok) {
             if let [x] = args[..] {
                 Ok(func1(x))
+            } else {
+                Err(Error::Parameters(tok.clone()))
+            }
+        } else if let Some(func2) = s.match_func2(tok) {
+            if let [x, y] = args[..] {
+                Ok(func2(x, y))
             } else {
                 Err(Error::Parameters(tok.clone()))
             }
@@ -242,11 +211,15 @@ impl Expr for FnExpr {
 }
 impl fmt::Display for FnExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let args = self
-            .args
-            .iter()
-            .fold("(".to_string(), |str, arg| format!("{}{}, ", str, arg));
-        write!(f, "{} {}\u{8}\u{8})", self.tok.literal, args)
+        if self.args.is_empty() {
+            write!(f, "{}()", self.tok.literal)
+        } else {
+            let args = self
+                .args
+                .iter()
+                .fold("(".to_string(), |str, arg| format!("{}{}, ", str, arg));
+            write!(f, "{}{}\u{8}\u{8})", self.tok.literal, args)
+        }
     }
 }
 
@@ -274,7 +247,6 @@ pub fn build<It: Iterator<Item = Token>>(tokens: Peekable<It>) -> Result<Box<dyn
         if let Some(tok) = exb.next() {
             return Err(Error::SyntaxExpFound("operator (+, -, etc.)", tok));
         }
-        println!("{}", expr);
         Ok(expr)
     } else {
         Err(exb.err)
@@ -379,7 +351,20 @@ fn _identifier<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box
             && matches!(tok.kind, TokenKind::LeftParan)
         {
             exb.next();
-            let mut args = Vec::<Box<dyn Expr>>::from([_start(exb)?]); // basically do-while
+
+            // if right-paran no args
+            if let Some(tok) = exb.peek()
+                && matches!(tok.kind, TokenKind::RightParan)
+            {
+                exb.next();
+                return Some(Box::from(FnExpr {
+                    tok: mtok,
+                    args: vec![],
+                }));
+            }
+
+            // do-while for args
+            let mut args = Vec::<Box<dyn Expr>>::from([_start(exb)?]);
             while let Some(tok) = exb.peek()
                 && matches!(tok.kind, TokenKind::Comma)
             {
@@ -387,6 +372,7 @@ fn _identifier<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box
                 args.push(_start(exb)?);
             }
 
+            // right-paran
             if let Some(tok) = exb.next() {
                 if matches!(tok.kind, TokenKind::RightParan) {
                     return Some(Box::from(FnExpr {

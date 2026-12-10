@@ -35,10 +35,9 @@ fn main() {
                 continue;
             }
         };
+        println!("{}", expr);
 
-        let soln = match expr.solve(&exb::Solver {
-            ops: &exb::Operators::default(),
-        }) {
+        let soln = match expr.solve(&exb::SimpleSolver::default()) {
             Ok(val) => val,
             Err(err) => {
                 eprintln!("{}", err.string(&inp));

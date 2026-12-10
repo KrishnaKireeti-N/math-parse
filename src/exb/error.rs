@@ -66,8 +66,8 @@ impl Error {
                     "^".repeat(func.literal.len())
                 );
                 format!(
-                    "error: Number of parameters given does not match the expected\n  | {}\n  | {}",
-                    inp, pointer
+                    "error: {} does not match the function signature\n  | {}\n  | {}\nLook at the implementation of the function",
+                    func.literal, inp, pointer
                 )
             }
         }

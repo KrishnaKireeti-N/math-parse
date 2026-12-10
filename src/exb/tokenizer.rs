@@ -185,7 +185,7 @@ impl<'a> Tokenizer<'a> {
             let mut literal = String::with_capacity(3);
             literal.push(c);
             while let Some(&c) = self.peek() {
-                if c.is_alphabetic() {
+                if c.is_alphanumeric() {
                     literal.push(c);
                     self.next();
                 } else {
