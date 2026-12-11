@@ -184,7 +184,7 @@ impl<'a> Tokenizer<'a> {
         };
 
         Ok(Some(Token {
-            coord: coord,
+            coord,
             kind,
             literal,
         }))
