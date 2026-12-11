@@ -12,7 +12,7 @@ pub enum Error {
 impl Error {
     pub fn string(&self, inp: &str) -> String {
         match self {
-            Error::Unknown => format!("Unknown error occured"),
+            Error::Unknown => "Unknown error occured".to_owned(),
             Error::Syntax(errs) => {
                 //
                 let errs: Vec<String> = errs
@@ -20,7 +20,7 @@ impl Error {
                     .map(|(err, tok)| {
                         let pointer =
                             format!("{}{}", " ".repeat(tok.coord), "^".repeat(tok.literal.len()));
-                        return format!("syntax error: {}\n  | {}\n  | {}", err, inp, pointer);
+                        format!("syntax error: {}\n  | {}\n  | {}", err, inp, pointer)
                     })
                     .collect();
                 errs.join("\n")

@@ -17,6 +17,7 @@ pub const MOD: BinOperator<Number> = Some(|x, y| x % y);
 pub const BITOR: BinOperator<Number> = Some(|x, y| (x as i64 | y as i64) as Number);
 pub const BITAND: BinOperator<Number> = Some(|x, y| (x as i64 & y as i64) as Number);
 pub const XOR: BinOperator<Number> = Some(|x, y| (x as i64 ^ y as i64) as Number);
+pub const POW: BinOperator<Number> = Some(|x, y| x.powf(y));
 
 /* Basic binary arithmetic operators */
 pub const NEG: UnOperator<Number> = Some(|x| -x);
@@ -29,7 +30,11 @@ pub const TAN: Func1<Number> = Some(|x| x.tan());
 pub const ABS: Func1<Number> = Some(|x| x.abs());
 pub const FLOOR: Func1<Number> = Some(|x| x.floor());
 pub const CEIL: Func1<Number> = Some(|x| x.ceil());
+pub const TRUNC: Func1<Number> = Some(|x| x.trunc());
+pub const LN: Func1<Number> = Some(|x| x.ln());
 pub const LOG2: Func1<Number> = Some(|x| x.log2());
 pub const LOG10: Func1<Number> = Some(|x| x.log10());
 
+pub const MIN: Func2<Number> = Some(|x, y| x.min(y));
+pub const MAX: Func2<Number> = Some(|x, y| x.max(y));
 pub const LOG: Func2<Number> = Some(|x, b| x.log(b));

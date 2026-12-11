@@ -2,8 +2,6 @@ use std::{iter::Peekable, str::CharIndices};
 
 use crate::exb::error::*;
 
-// TODO: implement a Tokenizer and split responsibilites
-
 #[derive(Debug, Default, Clone)]
 pub enum TokenKind {
     #[default]
@@ -20,6 +18,7 @@ pub enum TokenKind {
     Bitxor,
     Not,
     Modulo,
+    Power,
     Identifier,
     Comma,
 }
@@ -84,7 +83,7 @@ pub fn tokenize(inp: &str) -> Result<Vec<Token>, Error> {
         let etok = Token {
             coord: tkz.curr,
             kind: TokenKind::Invalid,
-            literal: String::from(c),
+            literal: c.to_string(),
         };
         errors.push(("Unknown token found", etok));
     }
@@ -120,7 +119,7 @@ impl<'a> Tokenizer<'a> {
 
     fn _match_literal(&mut self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
         if c.is_ascii_digit() || c == '.' {
-            let mut literal = String::from(c);
+            let mut literal = c.to_string();
             let mut has_decimal = 0;
 
             while let Some(&c) = self.peek() {
@@ -140,14 +139,14 @@ impl<'a> Tokenizer<'a> {
                 let etok = Token {
                     coord: self.curr,
                     kind: TokenKind::Invalid,
-                    literal: String::from(literal),
+                    literal,
                 };
                 Err(("invalid number format", etok))
             } else {
                 Ok(Some(Token {
                     coord: self.curr,
                     kind: TokenKind::Literal,
-                    literal: literal,
+                    literal,
                 }))
             }
         } else {
@@ -155,11 +154,23 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
-    fn _match_operator(&self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
+    fn _match_operator(&mut self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
+        let coord = self.curr;
+        let mut literal = String::with_capacity(2);
+        literal.push(c);
         let kind = match c {
             '+' => TokenKind::Plus,
             '-' => TokenKind::Minus,
-            '*' => TokenKind::Mul,
+            '*' => {
+                if let Some(&t) = self.peek()
+                    && t == '*'
+                {
+                    literal.push(self.next().unwrap());
+                    TokenKind::Power
+                } else {
+                    TokenKind::Mul
+                }
+            }
             '/' => TokenKind::Div,
             '(' => TokenKind::LeftParan,
             ')' => TokenKind::RightParan,
@@ -173,15 +184,15 @@ impl<'a> Tokenizer<'a> {
         };
 
         Ok(Some(Token {
-            coord: self.curr,
-            kind: kind,
-            literal: String::from(c),
+            coord: coord,
+            kind,
+            literal,
         }))
     }
 
     fn _match_identifier(&mut self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
         if c.is_alphabetic() {
-            let curr = self.curr;
+            let coord = self.curr;
             let mut literal = String::with_capacity(3);
             literal.push(c);
             while let Some(&c) = self.peek() {
@@ -193,9 +204,9 @@ impl<'a> Tokenizer<'a> {
                 }
             }
             Ok(Some(Token {
-                coord: curr,
+                coord,
                 kind: TokenKind::Identifier,
-                literal: literal,
+                literal,
             }))
         } else {
             Ok(None)
