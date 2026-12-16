@@ -1,6 +1,7 @@
-use std::io::{self, Write};
-
-mod exb;
+use std::{
+    f64::consts::{E, PI},
+    io::{self, Write},
+};
 
 //#[global_allocator]
 //static ALLOC: dhat::Alloc = dhat::Alloc;
@@ -33,8 +34,8 @@ fn main() {
             }
         };
 
-        let expr = match exb::build(tokens.into_iter().peekable()) {
-            Ok(expr) => expr,
+        let (expr, mut vars) = match exb::build(tokens.into_iter().peekable()) {
+            Ok(expr_and_vars) => expr_and_vars,
             Err(err) => {
                 eprintln!("{}", err.string(inp));
                 continue;
@@ -42,14 +43,17 @@ fn main() {
         };
         println!("{}", expr);
 
-        let soln = match expr.solve(&exb::SimpleSolver::default()) {
-            Ok(val) => val,
-            Err(err) => {
-                eprintln!("{}", err.string(inp));
-                continue;
-            }
-        };
-
-        println!("{soln}");
+        for i in [-E, 0f64, 1f64, E, PI, 5f64] {
+            vars.insert(String::from("x"), i);
+            let solver = exb::SimpleSolver::new(&vars);
+            let soln = match expr.solve(&solver) {
+                Ok(soln) => soln,
+                Err(err) => {
+                    eprintln!("{}", err.string(inp));
+                    break;
+                }
+            };
+            println!("f(x) = {}", soln);
+        }
     }
 }

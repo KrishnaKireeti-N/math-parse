@@ -1,8 +1,8 @@
 use std::{iter::Peekable, str::CharIndices};
 
-use crate::exb::error::*;
+use crate::error::*;
 
-#[derive(Debug, Default, Clone)]
+#[derive(Hash, Eq, PartialEq, Debug, Default, Clone)]
 pub enum TokenKind {
     #[default]
     Invalid,
@@ -23,7 +23,7 @@ pub enum TokenKind {
     Comma,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Hash, Eq, PartialEq, Debug, Default, Clone)]
 pub struct Token {
     pub(crate) coord: usize, // start of the token (inp is single line)
 

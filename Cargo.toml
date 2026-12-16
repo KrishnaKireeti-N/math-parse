@@ -3,6 +3,9 @@ name = "math_parser"
 version = "0.1.0"
 edition = "2024"
 
+[dependencies]
+exb = {path = "exb/"}
+
 [profile.heaptrack]
 inherits = "release"
 debug = 2

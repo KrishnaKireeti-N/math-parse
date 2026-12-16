@@ -1,5 +1,6 @@
-use crate::exb::{TokenKind, tokenizer::Token};
+use crate::{TokenKind, tokenizer::Token};
 
+#[derive(Debug)]
 pub enum Error {
     Unknown,
     Syntax(Vec<(&'static str, Token)>), // thrown by tokenizer

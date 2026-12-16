@@ -1,6 +1,6 @@
-use crate::exb::{consts::*, error::*, tokenizer::Token, tokenizer::TokenKind};
+use crate::{consts::*, error::*, tokenizer::Token, tokenizer::TokenKind};
 
-use std::{fmt, iter::Peekable};
+use std::{collections::HashMap, fmt, iter::Peekable};
 
 // TODO: variables (idk how T_T)
 // TODO: less type constraint on Operators, so have Operators<T>
@@ -11,14 +11,23 @@ pub trait Solver: fmt::Debug {
     // TODO: variables
     fn match_binop(&self, k: &TokenKind) -> BinOperator<Number>;
     fn match_unop(&self, k: &TokenKind) -> UnOperator<Number>;
-    fn match_constants(&self, tok: &Token) -> Constant<Number>;
-    fn match_func1(&self, tok: &Token) -> Func1<Number>;
-    fn match_func2(&self, tok: &Token) -> Func2<Number>;
+    fn match_constants(&self, c: &str) -> Constant<Number>;
+    fn match_func1(&self, f: &str) -> Func1<Number>;
+    fn match_func2(&self, f: &str) -> Func2<Number>;
+
+    fn match_var(&self, var: &str) -> Option<Number>;
 }
 
-#[derive(Debug, Default)]
-pub struct SimpleSolver {}
-impl Solver for SimpleSolver {
+#[derive(Debug)]
+pub struct SimpleSolver<'a> {
+    vars: &'a HashMap<String, Number>,
+}
+impl<'a> SimpleSolver<'a> {
+    pub fn new(vars: &'a HashMap<String, Number>) -> Self {
+        return Self { vars: vars };
+    }
+}
+impl<'a> Solver for SimpleSolver<'a> {
     #[inline]
     fn match_binop(&self, k: &TokenKind) -> BinOperator<Number> {
         match k {
@@ -45,8 +54,8 @@ impl Solver for SimpleSolver {
     }
 
     #[inline]
-    fn match_constants(&self, tok: &Token) -> Constant<Number> {
-        match tok.literal.as_str() {
+    fn match_constants(&self, c: &str) -> Constant<Number> {
+        match c {
             "pi" => Some(std::f64::consts::PI),
             "e" => Some(std::f64::consts::E),
             "inf" => Some(f64::INFINITY),
@@ -55,8 +64,8 @@ impl Solver for SimpleSolver {
     }
 
     #[inline]
-    fn match_func1(&self, tok: &Token) -> Func1<Number> {
-        match tok.literal.as_str() {
+    fn match_func1(&self, f: &str) -> Func1<Number> {
+        match f {
             "sin" => SIN,
             "cos" => COS,
             "tan" => TAN,
@@ -72,12 +81,22 @@ impl Solver for SimpleSolver {
     }
 
     #[inline]
-    fn match_func2(&self, tok: &Token) -> Func2<Number> {
-        match tok.literal.as_str() {
+    fn match_func2(&self, f: &str) -> Func2<Number> {
+        match f {
             "min" => MIN,
             "max" => MAX,
             "log" => LOG,
             _ => None,
+        }
+    }
+
+    #[inline]
+    fn match_var(&self, var: &str) -> Option<Number> {
+        let vars = &self.vars;
+        if let Some(&val) = vars.get(var) {
+            Some(val)
+        } else {
+            None
         }
     }
 }
@@ -96,24 +115,6 @@ impl Expr for LiteralExpr {
     }
 }
 impl fmt::Display for LiteralExpr {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.tok.literal)
-    }
-}
-
-#[derive(Debug)]
-pub struct ConstExpr {
-    tok: Token,
-}
-impl Expr for ConstExpr {
-    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
-        match s.match_constants(&self.tok) {
-            Some(c) => Ok(c),
-            None => Err(Error::UnknownConstant(self.tok.clone())),
-        }
-    }
-}
-impl fmt::Display for ConstExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.tok.literal)
     }
@@ -182,13 +183,13 @@ impl Expr for FnExpr {
             args.push(arg.solve(s)?);
         }
 
-        if let Some(func1) = s.match_func1(tok) {
+        if let Some(func1) = s.match_func1(&tok.literal) {
             if let [x] = args[..] {
                 Ok(func1(x))
             } else {
                 Err(Error::Parameters(tok.clone()))
             }
-        } else if let Some(func2) = s.match_func2(tok) {
+        } else if let Some(func2) = s.match_func2(&tok.literal) {
             if let [x, y] = args[..] {
                 Ok(func2(x, y))
             } else {
@@ -213,8 +214,31 @@ impl fmt::Display for FnExpr {
     }
 }
 
+#[derive(Debug)]
+pub struct IdfExpr {
+    tok: Token,
+}
+impl Expr for IdfExpr {
+    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
+        let tok = &self.tok;
+        if let Some(c) = s.match_constants(&tok.literal) {
+            Ok(c)
+        } else if let Some(var) = s.match_var(&tok.literal) {
+            Ok(var)
+        } else {
+            Err(Error::Unknown) // should not happen
+        }
+    }
+}
+impl fmt::Display for IdfExpr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.tok.literal)
+    }
+}
+
 struct _Builder<It: Iterator<Item = Token>> {
     tokens: Peekable<It>,
+    vars: HashMap<String, Number>,
     err: Error,
 }
 impl<It: Iterator<Item = Token>> _Builder<It> {
@@ -227,9 +251,12 @@ impl<It: Iterator<Item = Token>> _Builder<It> {
     }
 }
 
-pub fn build<It: Iterator<Item = Token>>(tokens: Peekable<It>) -> Result<Box<dyn Expr>, Error> {
+pub fn build<It: Iterator<Item = Token>>(
+    tokens: Peekable<It>,
+) -> Result<(Box<dyn Expr>, HashMap<String, Number>), Error> {
     let mut exb = _Builder::<It> {
         tokens,
+        vars: HashMap::with_capacity(3),
         err: Error::Unknown,
     };
 
@@ -237,7 +264,7 @@ pub fn build<It: Iterator<Item = Token>>(tokens: Peekable<It>) -> Result<Box<dyn
         if let Some(tok) = exb.next() {
             Err(Error::SyntaxExpFound("operator (+, -, etc.)", tok))
         } else {
-            Ok(expr)
+            Ok((expr, exb.vars))
         }
     } else {
         Err(exb.err)
@@ -380,7 +407,8 @@ fn _identifier<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box
                 None
             }
         } else {
-            Some(Box::from(ConstExpr { tok }))
+            exb.vars.insert(tok.literal.clone(), 0.0);
+            Some(Box::from(IdfExpr { tok }))
         }
     } else {
         exb.err = Error::SyntaxExpFound("expression", Token::default());
