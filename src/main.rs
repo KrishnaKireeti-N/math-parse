@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     f64::consts::{E, PI},
     io::{self, Write},
 };
@@ -29,27 +30,38 @@ fn main() {
         let tokens = match exb::tokenize(inp) {
             Ok(tokens) => tokens,
             Err(err) => {
-                eprintln!("{}", err.string(inp));
+                eprintln!("{}", err);
                 continue;
             }
         };
 
-        let (expr, mut vars) = match exb::build(tokens.into_iter().peekable()) {
+        let (expr, vars) = match exb::build(inp, tokens.into_iter().peekable()) {
             Ok(expr_and_vars) => expr_and_vars,
             Err(err) => {
-                eprintln!("{}", err.string(inp));
+                eprintln!("{}", err);
                 continue;
             }
         };
-        println!("{}", expr);
 
+        let solver = exb::SimpleSolver::new(inp);
+        match expr.validate(&solver) {
+            Ok(_) => {
+                println!("Valid Expression: {}", expr);
+            }
+            Err(err) => {
+                eprintln!("{}", err);
+                continue;
+            }
+        }
+
+        let mut vals = HashMap::with_capacity(vars.len());
         for i in [-E, 0f64, 1f64, E, PI, 5f64] {
-            vars.insert(String::from("x"), i);
-            let solver = exb::SimpleSolver::new(&vars);
-            let soln = match expr.solve(&solver) {
+            vals.insert(String::from("x"), i);
+            let env = exb::SimpleEnvironment::new(&vals);
+            let soln = match expr.solve(&solver, &env) {
                 Ok(soln) => soln,
                 Err(err) => {
-                    eprintln!("{}", err.string(inp));
+                    eprintln!("{}", err);
                     break;
                 }
             };

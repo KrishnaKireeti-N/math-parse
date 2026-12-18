@@ -1,33 +1,36 @@
 use crate::{consts::*, error::*, tokenizer::Token, tokenizer::TokenKind};
 
-use std::{collections::HashMap, fmt, iter::Peekable};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    iter::Peekable,
+};
 
-// TODO: variables (idk how T_T)
 // TODO: less type constraint on Operators, so have Operators<T>
 //       but this is debatable because currently there is a lot of fn
 //       pointer indirection which will just eat performance
 
 pub trait Solver: fmt::Debug {
-    // TODO: variables
     fn match_binop(&self, k: &TokenKind) -> BinOperator<Number>;
     fn match_unop(&self, k: &TokenKind) -> UnOperator<Number>;
     fn match_constants(&self, c: &str) -> Constant<Number>;
     fn match_func1(&self, f: &str) -> Func1<Number>;
     fn match_func2(&self, f: &str) -> Func2<Number>;
 
-    fn match_var(&self, var: &str) -> Option<Number>;
+    // for error handling
+    fn _get_inp(&self) -> &str;
 }
 
 #[derive(Debug)]
 pub struct SimpleSolver<'a> {
-    vars: &'a HashMap<String, Number>,
+    inp: &'a str,
 }
 impl<'a> SimpleSolver<'a> {
-    pub fn new(vars: &'a HashMap<String, Number>) -> Self {
-        return Self { vars: vars };
+    pub fn new(inp: &'a str) -> Self {
+        return Self { inp };
     }
 }
-impl<'a> Solver for SimpleSolver<'a> {
+impl Solver for SimpleSolver<'_> {
     #[inline]
     fn match_binop(&self, k: &TokenKind) -> BinOperator<Number> {
         match k {
@@ -91,6 +94,25 @@ impl<'a> Solver for SimpleSolver<'a> {
     }
 
     #[inline]
+    fn _get_inp(&self) -> &str {
+        &self.inp
+    }
+}
+
+pub trait Environment {
+    fn match_var(&self, var: &str) -> Option<Number>;
+}
+
+pub struct SimpleEnvironment<'a> {
+    vars: &'a HashMap<String, Number>,
+}
+impl<'a> SimpleEnvironment<'a> {
+    pub fn new(vars: &'a HashMap<String, Number>) -> Self {
+        Self { vars }
+    }
+}
+impl Environment for SimpleEnvironment<'_> {
+    #[inline]
     fn match_var(&self, var: &str) -> Option<Number> {
         let vars = &self.vars;
         if let Some(&val) = vars.get(var) {
@@ -102,7 +124,8 @@ impl<'a> Solver for SimpleSolver<'a> {
 }
 
 pub trait Expr: fmt::Debug + fmt::Display {
-    fn solve(&self, s: &dyn Solver) -> Result<Number, Error>;
+    fn solve(&self, s: &dyn Solver, env: &dyn Environment) -> Result<Number, Error>;
+    fn validate(&self, s: &dyn Solver) -> Result<(), Error>;
 }
 
 #[derive(Debug)]
@@ -110,8 +133,12 @@ pub struct LiteralExpr {
     tok: Token,
 }
 impl Expr for LiteralExpr {
-    fn solve(&self, _: &dyn Solver) -> Result<Number, Error> {
+    fn solve(&self, _: &dyn Solver, _: &dyn Environment) -> Result<Number, Error> {
         Ok(self.tok.literal.parse::<Number>().unwrap())
+    }
+
+    fn validate(&self, _: &dyn Solver) -> Result<(), Error> {
+        Ok(())
     }
 }
 impl fmt::Display for LiteralExpr {
@@ -126,16 +153,35 @@ pub struct UnExpr {
     operand: Box<dyn Expr>,
 }
 impl Expr for UnExpr {
-    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
+    fn solve(&self, s: &dyn Solver, env: &dyn Environment) -> Result<Number, Error> {
         let tok = &self.tok;
         let op = match s.match_unop(&tok.kind) {
             Some(op) => op,
-            None => return Err(Error::UnknownOperator(tok.clone())),
+            None => {
+                return Err(Error {
+                    inp: s._get_inp().into(),
+                    kind: ErrorKind::UnknownOperator(tok.clone()),
+                });
+            }
         };
 
-        let val = self.operand.solve(s)?;
+        let val = self.operand.solve(s, env)?;
 
         Ok(op(val))
+    }
+
+    fn validate(&self, s: &dyn Solver) -> Result<(), Error> {
+        self.operand.validate(s)?;
+
+        let tok = &self.tok;
+        if s.match_unop(&tok.kind).is_some() {
+            Ok(())
+        } else {
+            Err(Error {
+                inp: s._get_inp().into(),
+                kind: ErrorKind::UnknownOperator(tok.clone()),
+            })
+        }
     }
 }
 impl fmt::Display for UnExpr {
@@ -151,17 +197,37 @@ pub struct BinExpr {
     right: Box<dyn Expr>,
 }
 impl Expr for BinExpr {
-    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
+    fn solve(&self, s: &dyn Solver, env: &dyn Environment) -> Result<Number, Error> {
         let tok = &self.tok;
         let op = match s.match_binop(&tok.kind) {
             Some(op) => op,
-            None => return Err(Error::UnknownOperator(tok.clone())),
+            None => {
+                return Err(Error {
+                    inp: s._get_inp().into(),
+                    kind: ErrorKind::UnknownOperator(tok.clone()),
+                });
+            }
         };
 
-        let lval = self.left.solve(s)?;
-        let rval = self.right.solve(s)?;
+        let lval = self.left.solve(s, env)?;
+        let rval = self.right.solve(s, env)?;
 
         Ok(op(lval, rval))
+    }
+
+    fn validate(&self, s: &dyn Solver) -> Result<(), Error> {
+        self.left.validate(s)?;
+        self.right.validate(s)?;
+
+        let tok = &self.tok;
+        if s.match_binop(&tok.kind).is_some() {
+            Ok(())
+        } else {
+            Err(Error {
+                inp: s._get_inp().into(),
+                kind: ErrorKind::UnknownOperator(tok.clone()),
+            })
+        }
     }
 }
 impl fmt::Display for BinExpr {
@@ -176,27 +242,69 @@ pub struct FnExpr {
     args: Vec<Box<dyn Expr>>,
 }
 impl Expr for FnExpr {
-    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
+    fn solve(&self, s: &dyn Solver, env: &dyn Environment) -> Result<Number, Error> {
         let tok = &self.tok;
         let mut args = Vec::<Number>::with_capacity(self.args.len());
         for arg in &self.args {
-            args.push(arg.solve(s)?);
+            args.push(arg.solve(s, env)?);
         }
 
         if let Some(func1) = s.match_func1(&tok.literal) {
             if let [x] = args[..] {
                 Ok(func1(x))
             } else {
-                Err(Error::Parameters(tok.clone()))
+                Err(Error {
+                    inp: s._get_inp().into(),
+                    kind: ErrorKind::Parameters(tok.clone()),
+                })
             }
         } else if let Some(func2) = s.match_func2(&tok.literal) {
             if let [x, y] = args[..] {
                 Ok(func2(x, y))
             } else {
-                Err(Error::Parameters(tok.clone()))
+                Err(Error {
+                    inp: s._get_inp().into(),
+                    kind: ErrorKind::Parameters(tok.clone()),
+                })
             }
         } else {
-            Err(Error::UnknownFunction(tok.clone()))
+            Err(Error {
+                inp: s._get_inp().into(),
+                kind: ErrorKind::UnknownFunction(tok.clone()),
+            })
+        }
+    }
+
+    fn validate(&self, s: &dyn Solver) -> Result<(), Error> {
+        let tok = &self.tok;
+        let nargs = self.args.len();
+        for arg in &self.args {
+            arg.validate(s)?;
+        }
+
+        if s.match_func1(&tok.literal).is_some() {
+            if nargs == 1 {
+                Ok(())
+            } else {
+                Err(Error {
+                    inp: s._get_inp().into(),
+                    kind: ErrorKind::Parameters(tok.clone()),
+                })
+            }
+        } else if s.match_func2(&tok.literal).is_some() {
+            if nargs == 2 {
+                Ok(())
+            } else {
+                Err(Error {
+                    inp: s._get_inp().into(),
+                    kind: ErrorKind::Parameters(tok.clone()),
+                })
+            }
+        } else {
+            Err(Error {
+                inp: s._get_inp().into(),
+                kind: ErrorKind::UnknownFunction(tok.clone()),
+            })
         }
     }
 }
@@ -219,15 +327,22 @@ pub struct IdfExpr {
     tok: Token,
 }
 impl Expr for IdfExpr {
-    fn solve(&self, s: &dyn Solver) -> Result<Number, Error> {
+    fn solve(&self, s: &dyn Solver, env: &dyn Environment) -> Result<Number, Error> {
         let tok = &self.tok;
         if let Some(c) = s.match_constants(&tok.literal) {
             Ok(c)
-        } else if let Some(var) = s.match_var(&tok.literal) {
+        } else if let Some(var) = env.match_var(&tok.literal) {
             Ok(var)
         } else {
-            Err(Error::Unknown) // should not happen
+            Err(Error {
+                inp: s._get_inp().into(),
+                kind: ErrorKind::UnknownConstant(tok.clone()),
+            }) // should not happen
         }
+    }
+
+    fn validate(&self, _: &dyn Solver) -> Result<(), Error> {
+        Ok(())
     }
 }
 impl fmt::Display for IdfExpr {
@@ -236,12 +351,12 @@ impl fmt::Display for IdfExpr {
     }
 }
 
-struct _Builder<It: Iterator<Item = Token>> {
-    tokens: Peekable<It>,
-    vars: HashMap<String, Number>,
-    err: Error,
+struct Builder<It: IntoIterator<Item = Token>> {
+    tokens: Peekable<It::IntoIter>,
+    vars: HashSet<String>,
+    err: ErrorKind,
 }
-impl<It: Iterator<Item = Token>> _Builder<It> {
+impl<It: IntoIterator<Item = Token>> Builder<It> {
     fn peek(&mut self) -> Option<&Token> {
         self.tokens.peek()
     }
@@ -251,38 +366,45 @@ impl<It: Iterator<Item = Token>> _Builder<It> {
     }
 }
 
-pub fn build<It: Iterator<Item = Token>>(
-    tokens: Peekable<It>,
-) -> Result<(Box<dyn Expr>, HashMap<String, Number>), Error> {
-    let mut exb = _Builder::<It> {
-        tokens,
-        vars: HashMap::with_capacity(3),
-        err: Error::Unknown,
+pub fn build<'a, It: IntoIterator<Item = Token>>(
+    inp: &str,
+    tokens: It,
+) -> Result<(Box<dyn Expr>, HashSet<String>), Error> {
+    let mut exb = Builder::<It> {
+        tokens: tokens.into_iter().peekable(),
+        vars: HashSet::with_capacity(3),
+        err: ErrorKind::Unknown,
     };
 
-    if let Some(expr) = _start(&mut exb) {
+    if let Some(expr) = start(&mut exb) {
         if let Some(tok) = exb.next() {
-            Err(Error::SyntaxExpFound("operator (+, -, etc.)", tok))
+            Err(Error {
+                inp: inp.into(),
+                kind: ErrorKind::SyntaxExpFound("operator (+, -, etc.)", tok),
+            })
         } else {
             Ok((expr, exb.vars))
         }
     } else {
-        Err(exb.err)
+        Err(Error {
+            inp: inp.into(),
+            kind: exb.err,
+        })
     }
 }
 
-fn _start<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
-    _bit(exb)
+fn start<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    bit(exb)
 }
 
-fn _bit<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
-    let mut left = _term(exb)?;
+fn bit<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    let mut left = term(exb)?;
 
     while let Some(btok) = exb.peek() {
         match btok.kind {
             TokenKind::Pipe | TokenKind::Bitand | TokenKind::Bitxor => {
                 let tok = exb.next().unwrap();
-                let right = _term(exb)?;
+                let right = term(exb)?;
                 left = Box::from(BinExpr { tok, left, right });
             }
             _ => {
@@ -294,14 +416,14 @@ fn _bit<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Ex
     Some(left)
 }
 
-fn _term<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
-    let mut left = _factor(exb)?;
+fn term<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    let mut left = factor(exb)?;
 
     while let Some(ttok) = exb.peek() {
         match ttok.kind {
             TokenKind::Plus | TokenKind::Minus => {
                 let tok = exb.next().unwrap();
-                let right = _factor(exb)?;
+                let right = factor(exb)?;
                 left = Box::from(BinExpr { tok, left, right });
             }
             _ => {
@@ -313,14 +435,14 @@ fn _term<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn E
     Some(left)
 }
 
-fn _factor<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
-    let mut left = _power(exb)?;
+fn factor<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    let mut left = unary(exb)?;
 
     while let Some(ftok) = exb.peek() {
         match ftok.kind {
             TokenKind::Mul | TokenKind::Div | TokenKind::Modulo => {
                 let tok = exb.next().unwrap();
-                let right = _power(exb)?;
+                let right = unary(exb)?;
                 left = Box::from(BinExpr { tok, left, right });
             }
             _ => {
@@ -332,14 +454,30 @@ fn _factor<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn
     Some(left)
 }
 
-fn _power<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
-    let left = _unary(exb)?;
+fn unary<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    if let Some(utok) = exb.peek() {
+        match utok.kind {
+            TokenKind::Minus | TokenKind::Not => {
+                let tok = exb.next().unwrap();
+                let operand = unary(exb)?;
+                Some(Box::from(UnExpr { tok, operand }))
+            }
+            _ => power(exb),
+        }
+    } else {
+        exb.err = ErrorKind::SyntaxExpFound("expression", Token::default());
+        None
+    }
+}
+
+fn power<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    let left = identifier(exb)?;
 
     if let Some(ftok) = exb.peek() {
         match ftok.kind {
             TokenKind::Power => {
                 let tok = exb.next().unwrap();
-                let right = _power(exb)?;
+                let right = unary(exb)?;
                 Some(Box::from(BinExpr { tok, left, right }))
             }
             _ => Some(left),
@@ -349,26 +487,10 @@ fn _power<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn 
     }
 }
 
-fn _unary<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
-    if let Some(utok) = exb.peek() {
-        match utok.kind {
-            TokenKind::Minus | TokenKind::Not => {
-                let tok = exb.next().unwrap();
-                let operand = _unary(exb)?;
-                Some(Box::from(UnExpr { tok, operand }))
-            }
-            _ => _identifier(exb),
-        }
-    } else {
-        exb.err = Error::SyntaxExpFound("expression", Token::default());
-        None
-    }
-}
-
-fn _identifier<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+fn identifier<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
     if let Some(idftok) = exb.peek() {
         if !matches!(idftok.kind, TokenKind::Identifier) {
-            return _literal(exb);
+            return literal(exb);
         }
 
         let tok = exb.next().unwrap();
@@ -386,12 +508,12 @@ fn _identifier<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box
             }
 
             // do-while for args
-            let mut args = Vec::<Box<dyn Expr>>::from([_start(exb)?]);
+            let mut args = Vec::<Box<dyn Expr>>::from([start(exb)?]);
             while let Some(ctok) = exb.peek()
                 && matches!(ctok.kind, TokenKind::Comma)
             {
                 exb.next();
-                args.push(_start(exb)?);
+                args.push(start(exb)?);
             }
 
             // right-paran
@@ -399,48 +521,48 @@ fn _identifier<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box
                 if matches!(rptok.kind, TokenKind::RightParan) {
                     Some(Box::from(FnExpr { tok, args }))
                 } else {
-                    exb.err = Error::SyntaxExpFound(")", rptok);
+                    exb.err = ErrorKind::SyntaxExpFound(")", rptok);
                     None
                 }
             } else {
-                exb.err = Error::SyntaxExpFound(")", Token::default());
+                exb.err = ErrorKind::SyntaxExpFound(")", Token::default());
                 None
             }
         } else {
-            exb.vars.insert(tok.literal.clone(), 0.0);
+            exb.vars.insert(tok.literal.clone());
             Some(Box::from(IdfExpr { tok }))
         }
     } else {
-        exb.err = Error::SyntaxExpFound("expression", Token::default());
+        exb.err = ErrorKind::SyntaxExpFound("expression", Token::default());
         None
     }
 }
 
-fn _literal<It: Iterator<Item = Token>>(exb: &mut _Builder<It>) -> Option<Box<dyn Expr>> {
+fn literal<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
     if let Some(tok) = exb.next() {
         match tok.kind {
             TokenKind::Literal => Some(Box::from(LiteralExpr { tok })),
             TokenKind::LeftParan => {
-                let expr = _start(exb)?;
+                let expr = start(exb)?;
                 if let Some(tok) = exb.next() {
                     if matches!(tok.kind, TokenKind::RightParan) {
                         Some(expr)
                     } else {
-                        exb.err = Error::SyntaxExpFound(")", tok);
+                        exb.err = ErrorKind::SyntaxExpFound(")", tok);
                         None
                     }
                 } else {
-                    exb.err = Error::SyntaxExpFound(")", Token::default());
+                    exb.err = ErrorKind::SyntaxExpFound(")", Token::default());
                     None
                 }
             }
             _ => {
-                exb.err = Error::SyntaxExpFound("expression", tok);
+                exb.err = ErrorKind::SyntaxExpFound("expression", tok);
                 None
             }
         }
     } else {
-        exb.err = Error::SyntaxExpFound("expression", Token::default());
+        exb.err = ErrorKind::SyntaxExpFound("expression", Token::default());
         None
     }
 }

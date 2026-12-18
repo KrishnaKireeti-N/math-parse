@@ -1,7 +1,13 @@
 use crate::{TokenKind, tokenizer::Token};
 
-#[derive(Debug)]
-pub enum Error {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error {
+    pub inp: String,
+    pub kind: ErrorKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorKind {
     Unknown,
     Syntax(Vec<(&'static str, Token)>), // thrown by tokenizer
     SyntaxExpFound(&'static str, Token),
@@ -10,11 +16,18 @@ pub enum Error {
     UnknownFunction(Token),
     Parameters(Token),
 }
-impl Error {
-    pub fn string(&self, inp: &str) -> String {
-        match self {
-            Error::Unknown => "Unknown error occured".to_owned(),
-            Error::Syntax(errs) => {
+impl From<Error> for ErrorKind {
+    fn from(value: Error) -> Self {
+        value.kind
+    }
+}
+impl std::error::Error for Error {}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let inp = &self.inp;
+        match &self.kind {
+            ErrorKind::Unknown => write!(f, "Unknown error occured"),
+            ErrorKind::Syntax(errs) => {
                 //
                 let errs: Vec<String> = errs
                     .iter()
@@ -24,9 +37,10 @@ impl Error {
                         format!("syntax error: {}\n  | {}\n  | {}", err, inp, pointer)
                     })
                     .collect();
-                errs.join("\n")
+                let err = errs.join("\n");
+                write!(f, "{}", err)
             }
-            Error::SyntaxExpFound(exp, found) => {
+            ErrorKind::SyntaxExpFound(exp, found) => {
                 let (pointer, found) = if matches!(found.kind, TokenKind::Invalid) {
                     (format!("{}{}", " ".repeat(inp.len()), "^^^"), "Nothing")
                 } else {
@@ -39,38 +53,94 @@ impl Error {
                         found.literal.as_str(),
                     )
                 };
-                format!(
+                write!(
+                    f,
                     "syntax error: Expected {} found {}\n  | {}\n  | {}",
                     exp, found, inp, pointer
                 )
             }
-            Error::UnknownOperator(op) => {
+            ErrorKind::UnknownOperator(op) => {
                 let pointer = format!("{}{}", " ".repeat(op.coord), "^".repeat(op.literal.len()));
-                format!("error: Unknown Operator\n  | {}\n  | {}", inp, pointer)
+                write!(f, "error: Unknown Operator\n  | {}\n  | {}", inp, pointer)
             }
-            Error::UnknownConstant(c) => {
+            ErrorKind::UnknownConstant(c) => {
                 let pointer = format!("{}{}", " ".repeat(c.coord), "^".repeat(c.literal.len()));
-                format!("error: Unknown Constant\n  | {}\n  | {}", inp, pointer)
+                write!(f, "error: Unknown Constant\n  | {}\n  | {}", inp, pointer)
             }
-            Error::UnknownFunction(func) => {
+            ErrorKind::UnknownFunction(func) => {
                 let pointer = format!(
                     "{}{}",
                     " ".repeat(func.coord),
                     "^".repeat(func.literal.len())
                 );
-                format!("error: Unknown Function\n  | {}\n  | {}", inp, pointer)
+                write!(f, "error: Unknown Function\n  | {}\n  | {}", inp, pointer)
             }
-            Error::Parameters(func) => {
+            ErrorKind::Parameters(func) => {
                 let pointer = format!(
                     "{}{}",
                     " ".repeat(func.coord),
                     "^".repeat(func.literal.len())
                 );
-                format!(
+                write!(
+                    f,
                     "error: {} does not match the function signature\n  | {}\n  | {}\nLook at the implementation of the function",
                     func.literal, inp, pointer
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /* AI Generated */
+    use super::*;
+    use crate::tokenizer::Token;
+
+    #[test]
+    fn syntax_error_formatting() {
+        let err = Error {
+            inp: "2 + * 3".into(),
+            kind: ErrorKind::SyntaxExpFound(
+                "expression",
+                Token {
+                    kind: TokenKind::Mul,
+                    literal: "*".into(),
+                    coord: 4,
+                },
+            ),
+        };
+
+        assert_eq!(
+            err.to_string(),
+            "syntax error: Expected expression found *\n  \
+             | 2 + * 3\n  \
+             |     ^"
+        );
+    }
+
+    #[test]
+    fn unexpected_end_formatting() {
+        let err = Error {
+            inp: "2 +".into(),
+            kind: ErrorKind::SyntaxExpFound("expression", Token::default()),
+        };
+
+        assert_eq!(
+            err.to_string(),
+            "syntax error: Expected expression found Nothing\n  \
+             | 2 +\n  \
+             |    ^^^"
+        );
+    }
+
+    #[test]
+    fn unknown_error_formatting() {
+        let err = Error {
+            inp: "anything".into(),
+            kind: ErrorKind::Unknown,
+        };
+
+        assert_eq!(err.to_string(), "Unknown error occured");
     }
 }

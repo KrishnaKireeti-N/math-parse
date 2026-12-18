@@ -91,7 +91,10 @@ pub fn tokenize(inp: &str) -> Result<Vec<Token>, Error> {
     if errors.is_empty() {
         Ok(tokens)
     } else {
-        Err(Error::Syntax(errors))
+        Err(Error {
+            inp: inp.to_string(),
+            kind: ErrorKind::Syntax(errors),
+        })
     }
 }
 
@@ -191,12 +194,12 @@ impl<'a> Tokenizer<'a> {
     }
 
     fn _match_identifier(&mut self, c: char) -> Result<Option<Token>, (&'static str, Token)> {
-        if c.is_alphabetic() {
+        if c.is_alphabetic() || c == '_' {
             let coord = self.curr;
             let mut literal = String::with_capacity(3);
             literal.push(c);
             while let Some(&c) = self.peek() {
-                if c.is_alphanumeric() {
+                if c.is_alphanumeric() || c == '_' {
                     literal.push(c);
                     self.next();
                 } else {
