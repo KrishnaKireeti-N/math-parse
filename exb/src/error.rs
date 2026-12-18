@@ -12,7 +12,7 @@ pub enum ErrorKind {
     Syntax(Vec<(&'static str, Token)>), // thrown by tokenizer
     SyntaxExpFound(&'static str, Token),
     UnknownOperator(Token),
-    UnknownConstant(Token),
+    UnknownIdentifier(Token),
     UnknownFunction(Token),
     Parameters(Token),
 }
@@ -63,9 +63,9 @@ impl std::fmt::Display for Error {
                 let pointer = format!("{}{}", " ".repeat(op.coord), "^".repeat(op.literal.len()));
                 write!(f, "error: Unknown Operator\n  | {}\n  | {}", inp, pointer)
             }
-            ErrorKind::UnknownConstant(c) => {
+            ErrorKind::UnknownIdentifier(c) => {
                 let pointer = format!("{}{}", " ".repeat(c.coord), "^".repeat(c.literal.len()));
-                write!(f, "error: Unknown Constant\n  | {}\n  | {}", inp, pointer)
+                write!(f, "error: Unknown Identifier\n  | {}\n  | {}", inp, pointer)
             }
             ErrorKind::UnknownFunction(func) => {
                 let pointer = format!(

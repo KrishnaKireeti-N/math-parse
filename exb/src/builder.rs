@@ -27,7 +27,7 @@ pub struct SimpleSolver<'a> {
 }
 impl<'a> SimpleSolver<'a> {
     pub fn new(inp: &'a str) -> Self {
-        return Self { inp };
+        Self { inp }
     }
 }
 impl Solver for SimpleSolver<'_> {
@@ -52,6 +52,7 @@ impl Solver for SimpleSolver<'_> {
         match k {
             TokenKind::Minus => NEG,
             TokenKind::Bitnot => NOT,
+            TokenKind::Plus => POS,
             _ => None,
         }
     }
@@ -95,7 +96,7 @@ impl Solver for SimpleSolver<'_> {
 
     #[inline]
     fn _get_inp(&self) -> &str {
-        &self.inp
+        self.inp
     }
 }
 
@@ -134,6 +135,7 @@ pub struct LiteralExpr {
 }
 impl Expr for LiteralExpr {
     fn solve(&self, _: &dyn Solver, _: &dyn Environment) -> Result<Number, Error> {
+        // NOTE: The tokenizer must validily parse numbers always so this unwrap is safe
         Ok(self.tok.literal.parse::<Number>().unwrap())
     }
 
@@ -336,7 +338,7 @@ impl Expr for IdfExpr {
         } else {
             Err(Error {
                 inp: s._get_inp().into(),
-                kind: ErrorKind::UnknownConstant(tok.clone()),
+                kind: ErrorKind::UnknownIdentifier(tok.clone()),
             }) // should not happen
         }
     }
@@ -353,7 +355,7 @@ impl fmt::Display for IdfExpr {
 
 struct Builder<It: IntoIterator<Item = Token>> {
     tokens: Peekable<It::IntoIter>,
-    vars: HashSet<String>,
+    idfs: HashSet<String>,
     err: ErrorKind,
 }
 impl<It: IntoIterator<Item = Token>> Builder<It> {
@@ -366,13 +368,13 @@ impl<It: IntoIterator<Item = Token>> Builder<It> {
     }
 }
 
-pub fn build<'a, It: IntoIterator<Item = Token>>(
+pub fn build<It: IntoIterator<Item = Token>>(
     inp: &str,
     tokens: It,
 ) -> Result<(Box<dyn Expr>, HashSet<String>), Error> {
     let mut exb = Builder::<It> {
         tokens: tokens.into_iter().peekable(),
-        vars: HashSet::with_capacity(3),
+        idfs: HashSet::with_capacity(3),
         err: ErrorKind::Unknown,
     };
 
@@ -383,7 +385,7 @@ pub fn build<'a, It: IntoIterator<Item = Token>>(
                 kind: ErrorKind::SyntaxExpFound("binary operator", tok),
             })
         } else {
-            Ok((expr, exb.vars))
+            Ok((expr, exb.idfs))
         }
     } else {
         Err(Error {
@@ -436,7 +438,6 @@ fn expression<It: IntoIterator<Item = Token>>(
 
     while let Some(next_token) = exb.peek() {
         let Some((left_bp, right_bp)) = binary_binding_power(&next_token.kind) else {
-            exb.err = ErrorKind::SyntaxExpFound("binary operator", next_token.clone());
             break;
         };
 
@@ -527,7 +528,7 @@ fn identifier<It: IntoIterator<Item = Token>>(
     {
         func(exb, identifier)
     } else {
-        exb.vars.insert(identifier.literal.clone());
+        exb.idfs.insert(identifier.literal.clone());
         Some(Box::new(IdfExpr { tok: identifier }))
     }
 }

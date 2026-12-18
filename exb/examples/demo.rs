@@ -35,7 +35,7 @@ fn main() {
             }
         };
 
-        let (expr, vars) = match exb::build(inp, tokens.into_iter().peekable()) {
+        let (expr, vars) = match exb::build(inp, tokens) {
             Ok(expr_and_vars) => expr_and_vars,
             Err(err) => {
                 eprintln!("{}", err);
@@ -44,28 +44,34 @@ fn main() {
         };
 
         let solver = exb::SimpleSolver::new(inp);
-        match expr.validate(&solver) {
-            Ok(_) => {
-                println!("Valid Expression: {}", expr);
-            }
-            Err(err) => {
-                eprintln!("{}", err);
-                continue;
-            }
+        if let Err(err) = expr.validate(&solver) {
+            eprintln!("{}", err);
+            continue;
+        }
+        println!("Valid Expression: {}", expr);
+
+        if !vars.contains("x") {
+            println!("(no x to sample)");
+            continue;
         }
 
         let mut vals = HashMap::with_capacity(vars.len());
+        for var in &vars {
+            if var != "x" {
+                vals.insert(var.clone(), 0.0);
+            }
+        }
+
         for i in [-E, 0f64, 1f64, E, PI, 5f64] {
             vals.insert(String::from("x"), i);
             let env = exb::SimpleEnvironment::new(&vals);
-            let soln = match expr.solve(&solver, &env) {
-                Ok(soln) => soln,
+            match expr.solve(&solver, &env) {
+                Ok(soln) => println!("f({}) = {}", i, soln),
                 Err(err) => {
                     eprintln!("{}", err);
                     break;
                 }
-            };
-            println!("f(x) = {}", soln);
+            }
         }
     }
 }

@@ -97,7 +97,7 @@ fn unknown_variable() {
 
     let err = expr.solve(&solver, &env).unwrap_err();
 
-    assert!(matches!(err.kind, ErrorKind::UnknownConstant(..)));
+    assert!(matches!(err.kind, ErrorKind::UnknownIdentifier(..)));
     assert_eq!(err.inp, input);
 }
 

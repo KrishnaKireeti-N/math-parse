@@ -22,6 +22,7 @@ pub const POW: BinOperator<Number> = Some(|x, y| x.powf(y));
 /* Basic binary arithmetic operators */
 pub const NEG: UnOperator<Number> = Some(|x| -x);
 pub const NOT: UnOperator<Number> = Some(|x| !(x as i64) as Number);
+pub const POS: UnOperator<Number> = Some(|x| x);
 
 /* Functions */
 pub const SIN: Func1<Number> = Some(|x| x.sin());

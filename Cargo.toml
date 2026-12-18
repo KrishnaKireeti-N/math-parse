@@ -1,15 +1,6 @@
-[package]
-name = "math_parser"
-version = "0.1.0"
-edition = "2024"
-
 [workspace]
-members = [
-	"exb",
-]
-
-[dependencies]
-exb = {path = "exb/"}
+members = ["exb"]
+resolver = "3"
 
 [profile.heaptrack]
 inherits = "release"
