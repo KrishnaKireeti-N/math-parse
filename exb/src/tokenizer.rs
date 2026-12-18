@@ -16,7 +16,7 @@ pub enum TokenKind {
     Pipe,
     Bitand,
     Bitxor,
-    Not,
+    Bitnot,
     Modulo,
     Power,
     Identifier,
@@ -125,6 +125,7 @@ impl<'a> Tokenizer<'a> {
             let mut literal = c.to_string();
             let mut has_decimal = 0;
 
+            let coord = self.curr;
             while let Some(&c) = self.peek() {
                 if c.is_ascii_digit() {
                     literal.push(c);
@@ -140,14 +141,14 @@ impl<'a> Tokenizer<'a> {
 
             if literal == "." || has_decimal > 1 {
                 let etok = Token {
-                    coord: self.curr,
+                    coord,
                     kind: TokenKind::Invalid,
                     literal,
                 };
                 Err(("invalid number format", etok))
             } else {
                 Ok(Some(Token {
-                    coord: self.curr,
+                    coord,
                     kind: TokenKind::Literal,
                     literal,
                 }))
@@ -180,7 +181,7 @@ impl<'a> Tokenizer<'a> {
             '|' => TokenKind::Pipe,
             '&' => TokenKind::Bitand,
             '^' => TokenKind::Bitxor,
-            '!' => TokenKind::Not,
+            '!' => TokenKind::Bitnot,
             '%' => TokenKind::Modulo,
             ',' => TokenKind::Comma,
             _ => return Ok(None),

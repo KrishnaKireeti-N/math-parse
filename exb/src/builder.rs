@@ -51,7 +51,7 @@ impl Solver for SimpleSolver<'_> {
     fn match_unop(&self, k: &TokenKind) -> UnOperator<Number> {
         match k {
             TokenKind::Minus => NEG,
-            TokenKind::Not => NOT,
+            TokenKind::Bitnot => NOT,
             _ => None,
         }
     }
@@ -380,7 +380,7 @@ pub fn build<'a, It: IntoIterator<Item = Token>>(
         if let Some(tok) = exb.next() {
             Err(Error {
                 inp: inp.into(),
-                kind: ErrorKind::SyntaxExpFound("operator (+, -, etc.)", tok),
+                kind: ErrorKind::SyntaxExpFound("binary operator", tok),
             })
         } else {
             Ok((expr, exb.vars))
@@ -393,176 +393,209 @@ pub fn build<'a, It: IntoIterator<Item = Token>>(
     }
 }
 
+// Pratt Parsing
+
+mod precedence {
+    pub const LOWEST: u8 = 0;
+
+    pub const BITWISE_OR: u8 = 30;
+    pub const BITWISE_XOR: u8 = 40;
+    pub const BITWISE_AND: u8 = 50;
+
+    pub const ADDITIVE: u8 = 70;
+    pub const MULTIPLICATIVE: u8 = 80;
+
+    pub const UNARY: u8 = 90;
+    pub const POWER: u8 = 100;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Associativity {
+    Left,
+    Right,
+}
+
+#[inline]
+fn binding_power(precedence: u8, associativity: Associativity) -> (u8, u8) {
+    const STEP: u8 = 1;
+    match associativity {
+        Associativity::Left => (precedence, precedence + STEP),
+        Associativity::Right => (precedence, precedence),
+    }
+}
+
 fn start<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    bit(exb)
+    expression(exb, precedence::LOWEST)
 }
 
-fn bit<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    let mut left = term(exb)?;
+fn expression<It: IntoIterator<Item = Token>>(
+    exb: &mut Builder<It>,
+    min_binding_power: u8,
+) -> Option<Box<dyn Expr>> {
+    let mut left = prefix(exb)?;
 
-    while let Some(btok) = exb.peek() {
-        match btok.kind {
-            TokenKind::Pipe | TokenKind::Bitand | TokenKind::Bitxor => {
-                let tok = exb.next().unwrap();
-                let right = term(exb)?;
-                left = Box::from(BinExpr { tok, left, right });
-            }
-            _ => {
-                return Some(left);
-            }
+    while let Some(next_token) = exb.peek() {
+        let Some((left_bp, right_bp)) = binary_binding_power(&next_token.kind) else {
+            exb.err = ErrorKind::SyntaxExpFound("binary operator", next_token.clone());
+            break;
         };
+
+        if left_bp < min_binding_power {
+            break;
+        }
+
+        let operator = exb.next().unwrap();
+        let right = expression(exb, right_bp)?;
+
+        left = Box::new(BinExpr {
+            tok: operator,
+            left,
+            right,
+        });
     }
 
     Some(left)
 }
 
-fn term<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    let mut left = factor(exb)?;
-
-    while let Some(ttok) = exb.peek() {
-        match ttok.kind {
-            TokenKind::Plus | TokenKind::Minus => {
-                let tok = exb.next().unwrap();
-                let right = factor(exb)?;
-                left = Box::from(BinExpr { tok, left, right });
-            }
-            _ => {
-                return Some(left);
-            }
-        };
-    }
-
-    Some(left)
-}
-
-fn factor<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    let mut left = unary(exb)?;
-
-    while let Some(ftok) = exb.peek() {
-        match ftok.kind {
-            TokenKind::Mul | TokenKind::Div | TokenKind::Modulo => {
-                let tok = exb.next().unwrap();
-                let right = unary(exb)?;
-                left = Box::from(BinExpr { tok, left, right });
-            }
-            _ => {
-                return Some(left);
-            }
-        };
-    }
-
-    Some(left)
-}
-
-fn unary<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    if let Some(utok) = exb.peek() {
-        match utok.kind {
-            TokenKind::Minus | TokenKind::Not => {
-                let tok = exb.next().unwrap();
-                let operand = unary(exb)?;
-                Some(Box::from(UnExpr { tok, operand }))
-            }
-            _ => power(exb),
-        }
-    } else {
+fn prefix<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    let Some(next_token) = exb.peek() else {
         exb.err = ErrorKind::SyntaxExpFound("expression", Token::default());
-        None
+        return None;
+    };
+
+    match next_token.kind {
+        TokenKind::Plus | TokenKind::Minus | TokenKind::Bitnot => {
+            let operator = exb.next().unwrap();
+            let operand = expression(exb, precedence::UNARY)?;
+
+            Some(Box::new(UnExpr {
+                tok: operator,
+                operand,
+            }))
+        }
+
+        _ => atom(exb),
     }
 }
 
-fn power<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    let left = identifier(exb)?;
+#[inline]
+fn binary_binding_power(kind: &TokenKind) -> Option<(u8, u8)> {
+    use Associativity::*;
+    use TokenKind::*;
+    use precedence::*;
 
-    if let Some(ftok) = exb.peek() {
-        match ftok.kind {
-            TokenKind::Power => {
-                let tok = exb.next().unwrap();
-                let right = unary(exb)?;
-                Some(Box::from(BinExpr { tok, left, right }))
-            }
-            _ => Some(left),
+    let (precedence, associativity) = match kind {
+        Pipe => (BITWISE_OR, Left),
+        Bitxor => (BITWISE_XOR, Left),
+        Bitand => (BITWISE_AND, Left),
+
+        Plus | Minus => (ADDITIVE, Left),
+
+        Mul | Div | Modulo => (MULTIPLICATIVE, Left),
+
+        Power => (POWER, Right),
+
+        _ => return None,
+    };
+
+    Some(binding_power(precedence, associativity))
+}
+
+fn atom<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    let token = exb.next()?;
+
+    match token.kind {
+        TokenKind::Literal => Some(Box::new(LiteralExpr { tok: token })),
+
+        TokenKind::Identifier => identifier(exb, token),
+
+        TokenKind::LeftParan => group(exb),
+
+        _ => {
+            exb.err = ErrorKind::SyntaxExpFound("expression", token);
+            None
         }
-    } else {
-        Some(left)
     }
 }
 
-fn identifier<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    if let Some(idftok) = exb.peek() {
-        if !matches!(idftok.kind, TokenKind::Identifier) {
-            return literal(exb);
-        }
-
-        let tok = exb.next().unwrap();
-        if let Some(lptok) = exb.peek()
-            && matches!(lptok.kind, TokenKind::LeftParan)
-        {
-            exb.next();
-
-            // if right-paran no args
-            if let Some(rptok) = exb.peek()
-                && matches!(rptok.kind, TokenKind::RightParan)
-            {
-                exb.next();
-                return Some(Box::from(FnExpr { tok, args: vec![] }));
-            }
-
-            // do-while for args
-            let mut args = Vec::<Box<dyn Expr>>::from([start(exb)?]);
-            while let Some(ctok) = exb.peek()
-                && matches!(ctok.kind, TokenKind::Comma)
-            {
-                exb.next();
-                args.push(start(exb)?);
-            }
-
-            // right-paran
-            if let Some(rptok) = exb.next() {
-                if matches!(rptok.kind, TokenKind::RightParan) {
-                    Some(Box::from(FnExpr { tok, args }))
-                } else {
-                    exb.err = ErrorKind::SyntaxExpFound(")", rptok);
-                    None
-                }
-            } else {
-                exb.err = ErrorKind::SyntaxExpFound(")", Token::default());
-                None
-            }
-        } else {
-            exb.vars.insert(tok.literal.clone());
-            Some(Box::from(IdfExpr { tok }))
-        }
+fn identifier<It: IntoIterator<Item = Token>>(
+    exb: &mut Builder<It>,
+    identifier: Token,
+) -> Option<Box<dyn Expr>> {
+    if let Some(next_token) = exb.peek()
+        && matches!(next_token.kind, TokenKind::LeftParan)
+    {
+        func(exb, identifier)
     } else {
-        exb.err = ErrorKind::SyntaxExpFound("expression", Token::default());
-        None
+        exb.vars.insert(identifier.literal.clone());
+        Some(Box::new(IdfExpr { tok: identifier }))
     }
 }
 
-fn literal<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
-    if let Some(tok) = exb.next() {
-        match tok.kind {
-            TokenKind::Literal => Some(Box::from(LiteralExpr { tok })),
-            TokenKind::LeftParan => {
-                let expr = start(exb)?;
-                if let Some(tok) = exb.next() {
-                    if matches!(tok.kind, TokenKind::RightParan) {
-                        Some(expr)
-                    } else {
-                        exb.err = ErrorKind::SyntaxExpFound(")", tok);
-                        None
-                    }
-                } else {
-                    exb.err = ErrorKind::SyntaxExpFound(")", Token::default());
-                    None
-                }
-            }
-            _ => {
-                exb.err = ErrorKind::SyntaxExpFound("expression", tok);
-                None
-            }
+fn func<It: IntoIterator<Item = Token>>(
+    exb: &mut Builder<It>,
+    identifier: Token,
+) -> Option<Box<dyn Expr>> {
+    // (
+    exb.next();
+
+    let mut args = Vec::with_capacity(2);
+
+    // Handle empty argument list.
+    if let Some(next_token) = exb.peek()
+        && matches!(next_token.kind, TokenKind::RightParan)
+    {
+        exb.next();
+
+        return Some(Box::new(FnExpr {
+            tok: identifier,
+            args,
+        }));
+    }
+
+    // do-while for args
+    args.push(start(exb)?);
+    while let Some(next_token) = exb.peek()
+        && matches!(next_token.kind, TokenKind::Comma)
+    {
+        exb.next();
+        args.push(start(exb)?);
+    }
+
+    // Consume closing parenthesis.
+    expect(exb, TokenKind::RightParan, ")")?;
+
+    Some(Box::new(FnExpr {
+        tok: identifier,
+        args,
+    }))
+}
+
+fn group<It: IntoIterator<Item = Token>>(exb: &mut Builder<It>) -> Option<Box<dyn Expr>> {
+    let expression = start(exb)?;
+
+    expect(exb, TokenKind::RightParan, ")")?;
+
+    Some(expression)
+}
+
+#[inline]
+fn expect<It: IntoIterator<Item = Token>>(
+    exb: &mut Builder<It>,
+    kind: TokenKind,
+    literal: &'static str,
+) -> Option<Token> {
+    match exb.next() {
+        Some(token) if token.kind == kind => Some(token),
+
+        Some(token) => {
+            exb.err = ErrorKind::SyntaxExpFound(literal, token);
+            None
         }
-    } else {
-        exb.err = ErrorKind::SyntaxExpFound("expression", Token::default());
-        None
+
+        None => {
+            exb.err = ErrorKind::SyntaxExpFound(literal, Token::default());
+            None
+        }
     }
 }

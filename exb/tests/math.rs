@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap};
 
 use exb::{consts::*, *};
 
@@ -115,7 +115,7 @@ fn bitwise_precedence() {
     assert_eval("1 ^ 3 & 1", 0.0);
 
     // ^ has higher precedence than |
-    assert_eval("1 | 2 ^ 3", 0.0);
+    assert_eval("1 | 2 ^ 3", 1.0);
 
     // & has higher precedence than |
     assert_eval("4 | 1 & 2", 4.0);

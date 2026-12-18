@@ -49,7 +49,7 @@ fn unexpected_trailing_tokens() {
 
     assert!(matches!(
         err.kind,
-        ErrorKind::SyntaxExpFound("operator (+, -, etc.)", _)
+        ErrorKind::SyntaxExpFound("binary operator", _)
     ));
 }
 
