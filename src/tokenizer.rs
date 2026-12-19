@@ -91,10 +91,7 @@ pub fn tokenize(inp: &str) -> Result<Vec<Token>, Error> {
     if errors.is_empty() {
         Ok(tokens)
     } else {
-        Err(Error {
-            inp: inp.to_string(),
-            kind: ErrorKind::Syntax(errors),
-        })
+        Err(Error::Syntax(errors))
     }
 }
 

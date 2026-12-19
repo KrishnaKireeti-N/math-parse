@@ -30,22 +30,22 @@ fn main() {
         let tokens = match exb::tokenize(inp) {
             Ok(tokens) => tokens,
             Err(err) => {
-                eprintln!("{}", err);
+                eprintln!("{}", err.render(inp));
                 continue;
             }
         };
 
-        let (expr, vars) = match exb::build(inp, tokens) {
+        let (expr, vars) = match exb::build(tokens) {
             Ok(expr_and_vars) => expr_and_vars,
             Err(err) => {
-                eprintln!("{}", err);
+                eprintln!("{}", err.render(inp));
                 continue;
             }
         };
 
-        let solver = exb::SimpleSolver::new(inp);
+        let solver = exb::SimpleSolver::new();
         if let Err(err) = expr.validate(&solver) {
-            eprintln!("{}", err);
+            eprintln!("{}", err.render(inp));
             continue;
         }
         println!("Valid Expression: {}", expr);
@@ -68,7 +68,7 @@ fn main() {
             match expr.solve(&solver, &env) {
                 Ok(soln) => println!("f({}) = {}", i, soln),
                 Err(err) => {
-                    eprintln!("{}", err);
+                    eprintln!("{}", err.render(inp));
                     break;
                 }
             }

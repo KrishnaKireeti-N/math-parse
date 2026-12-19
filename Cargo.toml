@@ -1,8 +1,6 @@
-[workspace]
-members = ["exb"]
-resolver = "3"
+[package]
+name = "exb"
+version = "0.1.0"
+edition = "2024"
 
-[profile.heaptrack]
-inherits = "release"
-debug = 2
-opt-level = 3
+[dependencies]

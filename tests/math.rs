@@ -1,4 +1,4 @@
-use std::collections::{HashMap};
+use std::collections::HashMap;
 
 use exb::{consts::*, *};
 
@@ -7,13 +7,13 @@ use exb::{consts::*, *};
 // --------------------------------------------------
 
 fn parse(input: &str) -> Result<(Box<dyn Expr>, std::collections::HashSet<String>), Error> {
-    build(input, tokenize(input)?)
+    build(tokenize(input)?)
 }
 
 fn evaluate(input: &str, vars: &HashMap<String, Number>) -> Result<Number, Error> {
     let (expr, _) = parse(input)?;
 
-    let solver = SimpleSolver::new(input);
+    let solver = SimpleSolver::new();
     let env = SimpleEnvironment::new(vars);
 
     expr.validate(&solver)?;
@@ -205,7 +205,7 @@ fn reuse_expression_with_different_environments() {
     let input = "x * 2 + offset";
 
     let (expr, _) = parse(input).unwrap();
-    let solver = SimpleSolver::new(input);
+    let solver = SimpleSolver::new();
 
     let vars1 = HashMap::from([("x".to_string(), 5.0), ("offset".to_string(), 1.0)]);
 
@@ -228,16 +228,10 @@ fn reuse_expression_with_different_environments() {
 fn invalid_function_arguments() {
     for input in ["sin()", "sin(1, 2)", "min(1)", "max(1, 2, 3)"] {
         let (expr, _) = parse(input).unwrap();
-        let solver = SimpleSolver::new(input);
+        let solver = SimpleSolver::new();
 
         assert!(
-            matches!(
-                expr.validate(&solver),
-                Err(Error {
-                    kind: ErrorKind::Parameters(_),
-                    ..
-                })
-            ),
+            matches!(expr.validate(&solver), Err(Error::Parameters(_))),
             "Expected parameter error for {input}"
         );
     }
@@ -248,15 +242,12 @@ fn unknown_function() {
     let input = "unknown_func(1)";
 
     let (expr, _) = parse(input).unwrap();
-    let solver = SimpleSolver::new(input);
+    let solver = SimpleSolver::new();
 
     println!("{}", expr);
     assert!(matches!(
         expr.validate(&solver),
-        Err(Error {
-            kind: ErrorKind::UnknownFunction(_),
-            ..
-        })
+        Err(Error::UnknownFunction(_))
     ));
 }
 
